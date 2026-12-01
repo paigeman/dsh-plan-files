@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
 import { PlanStore, planning } from "./lib/plan-store.js";
 
 export const name = "plan-files";
@@ -10,7 +12,7 @@ const parameters = {
   additionalProperties: false,
   required: ["action"],
   properties: {
-    action: { type: "string", enum: ["create", "read", "edit"] },
+    action: { type: "string", enum: ["create", "read", "edit", "submit"] },
     title: { type: "string", description: "Short task summary used only when creating the plan." },
     content: {
       type: "string",
@@ -18,7 +20,8 @@ const parameters = {
     },
     version: {
       type: "string",
-      description: "Exact version returned by the most recent plan_file call, required for edit.",
+      description:
+        "Saved file version. Required for edit. Supply it on submit to review that exact version, or omit it to review the current saved file.",
     },
     edits: {
       type: "array",
@@ -47,33 +50,76 @@ export async function apply(ctx, config = {}) {
     return stores.get(agent.session);
   };
   const reviews = new Map();
+  const pipeline = new ToolExecutionPipeline(ctx);
+  const submittedVersions = new Map();
   const denials = new Map();
-  let disposed = false;
-  ctx.effect(() => () => {
-    disposed = true;
-  });
+  const lifetime = new AbortController();
+  ctx.effect(() => () => lifetime.abort());
 
   ctx.tools.register(
     {
       name: "plan_file",
       description:
-        "Read, create, or precisely edit this session's Markdown plan. Read first on entering Plan Mode. Create only if this session has no plan. Reuse the same file after feedback, resume, and Plan Mode re-entry. Submit its exact content through native exit_plan_mode.",
+        "Read, create, precisely edit, or submit this session's Markdown plan. Read first on entering Plan Mode. Create only if this session has no plan. Reuse the file after feedback, resume, and re-entry. Use action submit to open native Plan Review from disk. Send the saved version when available. Omit the plan body and path.",
       parameters,
       output: {
         schema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["protocol", "episode", "path", "version", "content"],
-          properties: Object.fromEntries(
-            ["protocol", "episode", "path", "version", "content"].map((key) => [
-              key,
-              { type: "string" },
-            ]),
-          ),
+          oneOf: [
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["protocol", "episode", "path", "version", "content"],
+              properties: Object.fromEntries(
+                ["protocol", "episode", "path", "version", "content"].map((key) => [
+                  key,
+                  { type: "string" },
+                ]),
+              ),
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["approved"],
+              properties: { approved: { type: "boolean" } },
+            },
+          ],
         },
         render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
       },
-      execute: (args, exec) => storeFor(exec.agent).tool(args, exec),
+      async execute(args, exec) {
+        const store = storeFor(exec.agent);
+        if (args.action !== "submit") return store.tool(args, exec);
+        if (Object.keys(args).some((key) => key !== "action" && key !== "version"))
+          throw new Error("Submit accepts only the action and an optional saved version.");
+        const saved = await store.tool({ action: "read" }, exec);
+        if (args.version !== undefined && args.version !== saved.version)
+          throw new Error("The plan changed. Read it again before submitting.");
+
+        // Release the file lock before nested dispatch. The exit tool acquires it
+        // again and checks the captured version, even if the bytes still match.
+        submittedVersions.set(exec.token, saved.version);
+        try {
+          const prepared = await pipeline.prepare({
+            name: "exit_plan_mode",
+            arguments: { plan: saved.content },
+            callId: randomUUID(),
+            parent: exec.token,
+            rootCallId: exec.rootCallId,
+            toolSet: exec.toolSet,
+            agent: exec.agent,
+            signal: AbortSignal.any([exec.signal, lifetime.signal]),
+          });
+          const outcome =
+            prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
+          const result = await pipeline.complete(prepared.exec, outcome);
+          for (const context of result.additionalContexts ?? []) exec.deferContext(context);
+          if (result.isError) throw new Error(result.error.message);
+          if (result.concludesTurn) exec.concludeTurn();
+          return result.value;
+        } finally {
+          submittedVersions.delete(exec.token);
+        }
+      },
     },
     { when: ({ agent }) => planning(agent) },
   );
@@ -91,7 +137,8 @@ export async function apply(ctx, config = {}) {
             "For feedback and later planning requests, use exact localized edits on that file, preserving unrelated content.",
             "The user gives ordinary natural-language feedback. Locate the relevant passages yourself. Clarify ambiguous feedback or a significantly expanded scope.",
             "Supply the version returned by plan_file when editing. Native write, edit, and apply_patch cannot modify managed plans.",
-            "Call native exit_plan_mode with the exact saved content. Use native Approve, Keep planning, and feedback normally.",
+            'When the saved plan is ready, call plan_file with action "submit" and the latest version. If the tool output was clipped and the version is unavailable, send {"action":"submit"} to review the current saved file. The plugin opens native Plan Review with the full disk snapshot. Omit the body and path.',
+            "Stay in Plan Mode on Keep planning or feedback. Only native Approve authorizes execution. A legacy exit_plan_mode call must supply the exact saved Markdown.",
             "Other tools retain their existing DSH permissions.",
           ].join("\n"),
   });
@@ -157,13 +204,18 @@ export async function apply(ctx, config = {}) {
     return store.exclusive(exec.agent.session.id, async () => {
       const current = await store.current(exec.agent, exec.signal);
       const snapshot = await store.snapshot(current.path, exec.signal);
+      const submittedVersion = submittedVersions.get(exec.parent);
+      if (submittedVersion !== undefined && submittedVersion !== snapshot.version)
+        throw new Error(
+          "The plan changed before review opened. Submit the current saved file again.",
+        );
       if (exec.arguments.plan !== snapshot.content) {
         throw new Error(
-          "Review content differs from the saved plan. Read plan_file and submit its exact content.",
+          "Review content differs from the saved plan. Use plan_file with action submit to review the saved file.",
         );
       }
       const key = `${exec.agent.session.id}/${exec.callId}`;
-      reviews.set(key, { store, path: current.path, ...snapshot });
+      reviews.set(key, { store, path: current.path, ...snapshot, submittedVersion });
       try {
         return await next();
       } finally {
@@ -194,6 +246,9 @@ export async function apply(ctx, config = {}) {
         }
       }
       for (const { question, review } of checks) {
+        // Desktop resolves callId against logged exit_plan_mode arguments. A
+        // compact submission logs only plan_file, so preview its inline detail.
+        if (review.submittedVersion !== undefined) delete question.intent.callId;
         // Both clients receive the question text. The detail remains the exact reviewed Markdown.
         const path = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(review.path)
           ? JSON.stringify(review.path).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) =>
@@ -215,7 +270,11 @@ export async function apply(ctx, config = {}) {
         )
           continue;
         const current = await review.store.snapshot(review.path, request.signal);
-        if (disposed || current.version !== review.version || current.content !== review.content) {
+        if (
+          lifetime.signal.aborted ||
+          current.version !== review.version ||
+          current.content !== review.content
+        ) {
           throw new Error(
             "The plan changed during review. Present the current saved file again before approval.",
           );

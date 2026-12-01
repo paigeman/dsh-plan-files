@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { registerHooks } from "node:module";
 import {
   existsSync,
   mkdirSync,
@@ -17,11 +18,19 @@ import { controlPatch } from "../scripts/acceptance-control.mjs";
 import { nativeRuntime } from "./native-runtime.js";
 
 const runtime = nativeRuntime();
-const plugin = await import(
-  process.env.DSH_PLAN_FILES_ENTRY
-    ? pathToFileURL(resolve(process.env.DSH_PLAN_FILES_ENTRY)).href
-    : "../index.js"
-);
+const entry = process.env.DSH_PLAN_FILES_ENTRY
+  ? pathToFileURL(resolve(process.env.DSH_PLAN_FILES_ENTRY)).href
+  : new URL("../index.js", import.meta.url).href;
+// In production DSH supplies this peer. Route the plugin to the same pinned
+// tools package as the Host in each matrix run, including packed-plugin tests.
+const peer = registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL === entry && specifier === "@deepseek-ai/dsh-tools/pipeline")
+      return next(specifier, { ...context, parentURL: runtime.toolsEntry });
+    return next(specifier, context);
+  },
+});
+const plugin = await import(entry).finally(() => peer.deregister());
 const { Context } = await runtime.load("cordis");
 const { default: LocalFileSystem } = await runtime.load("dsh-fs-local");
 const { ToolsService, assertSupportedJsonSchema } = await runtime.load("dsh-tools");
@@ -250,6 +259,7 @@ test("native schema, precise edits, feedback, and approval across Plan Mode re-e
   assert.equal(mismatch.isError, true);
   f.answer(async ({ questions: [review] }) => {
     assert.equal(review.detail, first.content);
+    assert.ok(review.intent.callId, "Legacy full-text reviews retain their logged plan resource.");
     assert.ok(review.question.endsWith(`\nPlan file: ${first.path}`));
     return {
       answers: [
@@ -321,6 +331,123 @@ test("an external edit during the question fails before native pending exit is s
   const result = await f.call("exit_plan_mode", { plan: saved.content });
   assert.equal(result.isError, true);
   assert.match(JSON.stringify(result), /changed during review/);
+  assert.deepEqual(f.plan.get(f.agent), { active: true });
+});
+
+test("a clipped plan receipt can submit the entire saved version through native review", async (t) => {
+  const f = await setup(t);
+  const section = "Verify each saved Markdown paragraph.\r\n".repeat(1200);
+  const content = `\ufeff# 合成计划\r\n${section}唯一中间标记\n${section}唯一结尾标记`;
+  // Simulate a deployment's model-facing output budget after plan_file saves.
+  f.ctx.on("tools/post-execute", async (exec, result, next) =>
+    exec.name === "plan_file" && exec.arguments.action === "create" && !result.isError
+      ? { kind: "accept", content: [{ type: "text", text: result.content[0].text.slice(0, 2048) }] }
+      : next(),
+  );
+  const created = await f.call("plan_file", { action: "create", title: "long", content });
+  assert.equal(created.isError, false);
+  const echo = created.content[0].text;
+  assert.equal(echo.length, 2048);
+  assert(!echo.includes("唯一中间标记") && !echo.includes("唯一结尾标记"));
+  const version = JSON.parse(echo.match(/"version":("(?:[^"\\]|\\.)*")/)[1]);
+  const disk = readFileSync(created.value.path);
+  assert.deepEqual(disk, Buffer.from(content));
+  const submit = { action: "submit", version };
+  let asked = 0;
+  for (const [args, selected, custom] of [
+    [submit, ["Keep planning"]],
+    [submit, [], "Please revise the middle section."],
+    [{ action: "submit" }, ["Approve"]],
+  ]) {
+    f.answer(async ({ questions: [review] }) => {
+      asked++;
+      assert.equal(review.intent.kind, "plan-review");
+      assert.equal(
+        review.intent.callId,
+        undefined,
+        "Desktop should preview the inline disk snapshot.",
+      );
+      assert.deepEqual(Buffer.from(review.detail), disk);
+      return { answers: [{ id: review.id, selected, custom }] };
+    });
+    const result = await f.call("plan_file", args);
+    if (selected[0] === "Approve") {
+      assert.deepEqual(result.value, { approved: true });
+    } else {
+      assert.equal(result.isError, true);
+      assert(result.error.message.includes(custom ?? "keep planning"));
+    }
+    f.plan.onBoundary(f.agent.session);
+    assert.equal(f.plan.get(f.agent).active, selected[0] !== "Approve");
+  }
+  assert.equal(asked, 3);
+});
+
+test("submit rejects a stale version before opening and after an external edit in review", async (t) => {
+  const f = await setup(t);
+  const { value: saved } = await f.call("plan_file", {
+    action: "create",
+    title: "stale",
+    content: "# First",
+  });
+  let opened = 0;
+  f.answer(async ({ questions: [review] }) => {
+    opened++;
+    assert.equal(review.detail, "# First");
+    await f.ctx.fs.writeText(await f.ctx.fs.resolve(saved.path), "# Changed");
+    return { answers: [{ id: review.id, selected: ["Approve"] }] };
+  });
+  const submit = () => f.call("plan_file", { action: "submit", version: saved.version });
+  assert.match((await submit()).error.message, /changed during review/);
+  assert.match((await submit()).error.message, /changed/);
+  assert.equal(opened, 1);
+  assert.deepEqual(f.plan.get(f.agent), { active: true });
+});
+
+test("submit honors native exit tool guards and availability", async (t) => {
+  const f = await setup(t);
+  await f.call("plan_file", { action: "create", title: "guarded", content: "# Guarded" });
+  let opened = false;
+  f.answer(async () => {
+    opened = true;
+    throw new Error("Unexpected review.");
+  });
+  const unguard = f.ctx.tools.guard((exec) =>
+    exec.name === "exit_plan_mode" ? "Review disabled" : undefined,
+  );
+  const submit = () => f.call("plan_file", { action: "submit" });
+  assert.match((await submit()).error.message, /Review disabled/);
+  unguard();
+  await f.ctx.loader.root.update([]);
+  await f.ctx.loader.await();
+  assert.equal((await submit()).isError, true);
+  assert.equal(opened, false);
+  assert.deepEqual(f.plan.get(f.agent), { active: true });
+});
+
+test("submit stays bound to the saved version while native dispatch is being admitted", async (t) => {
+  const f = await setup(t);
+  const { value: saved } = await f.call("plan_file", {
+    action: "create",
+    title: "version",
+    content: "# Same bytes",
+  });
+  f.ctx.on("tools/pre-execute", async (exec, next) => {
+    if (exec.name === "exit_plan_mode") {
+      const target = await f.ctx.fs.resolve(saved.path);
+      const replacement = await f.ctx.fs.writeText(target, saved.content);
+      assert.notEqual(replacement.version, saved.version);
+    }
+    return next();
+  });
+  let asked = false;
+  f.answer(async () => {
+    asked = true;
+    return { answers: [{ id: "plan-review", selected: ["Approve"] }] };
+  });
+  const result = await f.call("plan_file", { action: "submit", version: saved.version });
+  assert.match(result.error.message, /changed before review opened/);
+  assert.equal(asked, false);
   assert.deepEqual(f.plan.get(f.agent), { active: true });
 });
 

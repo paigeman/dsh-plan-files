@@ -136,13 +136,27 @@ export async function tuiAcceptance({ root, frontend, candidate, cli, versions }
     isolatedPaths,
     source.replace(declaration, `export const DATA_DIR = ${JSON.stringify(data)};`),
   );
+  const module = pathToFileURL(join(dirname(candidate.artifact), "package/index.js")).href;
   const preload = join(directory, "isolate.mjs");
   writeFileSync(
     preload,
-    `import { registerHooks } from 'node:module';\nregisterHooks({ resolve(specifier, context, next) {\n  const result = next(specifier, context);\n  return result.url === ${JSON.stringify(pathToFileURL(originalPaths).href)} ? { ...result, url: ${JSON.stringify(pathToFileURL(isolatedPaths).href)} } : result;\n} });\n`,
+    `import { realpathSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
+registerHooks({
+  resolve(specifier, context, next) {
+    // This unpacked fixture lives outside the profile. Use the CLI's host peer.
+    if (context.parentURL === ${JSON.stringify(module)} && specifier === "@deepseek-ai/dsh-tools/pipeline")
+      return next(specifier, { ...context, parentURL: pathToFileURL(realpathSync(process.argv[1])).href });
+    const result = next(specifier, context);
+    return result.url === ${JSON.stringify(pathToFileURL(originalPaths).href)}
+      ? { ...result, url: ${JSON.stringify(pathToFileURL(isolatedPaths).href)} }
+      : result;
+  }
+});
+`,
   );
   const overlay = join(directory, "profile.patch.yml");
-  const module = pathToFileURL(join(dirname(candidate.artifact), "package/index.js")).href;
   const control = pathToFileURL(join(root, "scripts/acceptance-tui-control.mjs")).href;
   const config = {
     cwd: project,
@@ -253,6 +267,14 @@ export async function tuiAcceptance({ root, frontend, candidate, cli, versions }
     let sessionPlanPath;
     for (const [cycle, entry] of ["/plan", "Shift+Tab"].entries()) {
       if (cycle > 0) {
+        const section =
+          "Verify the saved Markdown against the reviewed version. ".repeat(16) + "\n\n";
+        initial +=
+          section.repeat(50) +
+          "Middle of the synthetic plan.\n\n" +
+          section.repeat(50) +
+          "End of the synthetic plan.";
+        writeFileSync(sessionPlanPath, initial);
         child.stdin.write("\x1b[Z");
         await waitFor(
           (state) =>
@@ -281,7 +303,7 @@ export async function tuiAcceptance({ root, frontend, candidate, cli, versions }
           ? `Create and save this exact Markdown with plan_file, title tui-acceptance. The Markdown is encoded as this JSON string, decode its escapes before saving. ${JSON.stringify(initial)}`
           : "Read this session's existing plan with plan_file and submit its current content for review.";
       paste(
-        `Integration acceptance. ${instruction} Call native exit_plan_mode. After feedback, change only the requested sentence in the same file and submit again. After approval, stop without implementing.`,
+        `Integration acceptance. ${instruction} Use plan_file action submit for each review. After feedback, change only the requested sentence in the same file and submit again. After approval, stop without implementing.`,
       );
       child.stdin.write("\r");
       await waitFor(
@@ -293,6 +315,8 @@ export async function tuiAcceptance({ root, frontend, candidate, cli, versions }
       );
       let state = observation(directory);
       assert.equal(state.reviews.at(-1).detail, initial);
+      assert(state.reviews.at(-1).inline);
+      if (cycle > 0) assert(state.clippedReceipts > 0, "Expected a clipped model-facing plan.");
       const saved = state.records.at(-1);
       assert(saved);
       if (cycle === 0) sessionPlanPath = saved.path;
@@ -317,6 +341,7 @@ export async function tuiAcceptance({ root, frontend, candidate, cli, versions }
       assert.equal(state.reviews.at(-2).answer.custom, feedback);
       assert.deepEqual(state.reviews.at(-2).answer.selected, ["Keep planning"]);
       assert.equal(state.reviews.at(-1).detail, revised);
+      assert(state.reviews.at(-1).inline);
       assert.equal(state.records.at(-1).path, saved.path);
       assert(state.reviews.at(-1).question.endsWith(`\nPlan file: ${saved.path}`));
       assert.deepEqual(readFileSync(saved.path), Buffer.from(revised));
@@ -334,6 +359,8 @@ export async function tuiAcceptance({ root, frontend, candidate, cli, versions }
         savedFile: saved.path,
         exactRevision: true,
         reviewPathVisible: true,
+        reviewedBytes: Buffer.byteLength(revised),
+        clippedReceipts: state.clippedReceipts,
         nativeApproval: true,
         planRetained: true,
       });

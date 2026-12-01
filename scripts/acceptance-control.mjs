@@ -257,7 +257,7 @@ async function acceptance(ctx, directory, signal, progress, ownedSessions, revie
           assert.notEqual(ending?.data.reason?.kind, "error", ending?.data.reason?.error?.message);
         };
         await prompt(
-          `自动集成验收。用 plan_file 创建以下计划，逐字保存，title 为 acceptance。然后通过原生 exit_plan_mode 提交。收到用户反馈后只修改对应句子，保留其他字符。批准后只回复 DONE 并结束，不执行计划。\n\n${initial}`,
+          `自动集成验收。仅使用 plan_file。创建计划，title 为 acceptance。下方 JSON 字符串解码后即为完整 Markdown，保留末尾换行。用 plan_file 的 submit 动作送审。收到用户反馈后只修改对应句子，保留其他字符，再用 submit 送审。批准后只回复 DONE 并结束，不执行计划。\n\n${JSON.stringify(initial)}`,
         );
         assert.equal(review.phase, 2, "The real model did not complete feedback and re-review.");
         assert.equal(review.paths.size, 1, "Feedback created a different plan file.");
@@ -284,7 +284,7 @@ async function acceptance(ctx, directory, signal, progress, ownedSessions, revie
           "Run unit, native integration, and Desktop tests.",
         );
         await prompt(
-          '继续验收同一会话。先用 plan_file 读取已有计划，只把 Verification 中的句子改成 "Run unit, native integration, and Desktop tests."，其他字符保持原样，再通过原生 exit_plan_mode 提交。批准后只回复 DONE 并结束，不执行计划。',
+          '继续验收同一会话。先用 plan_file 读取已有计划，只把 Verification 中的句子改成 "Run unit, native integration, and Desktop tests."，其他字符保持原样，再用 submit 送审。批准后只回复 DONE 并结束，不执行计划。',
         );
         assert.equal(review.phase, 3, "Re-entered planning did not reach native approval.");
         assert.equal(review.paths.size, 1, "Plan Mode re-entry allocated a different file.");
@@ -372,6 +372,11 @@ export function apply(ctx, config) {
         (question) => question.intent?.kind === "plan-review",
       );
       if (!question) return next();
+      assert.equal(
+        question.intent.callId,
+        undefined,
+        "Desktop must preview the inline saved snapshot.",
+      );
       assert.equal(spec.paths.size, 1, "Review opened without a saved plan path.");
       assert(question.question.endsWith(`\nPlan file: ${[...spec.paths][0]}`));
       if (spec.phase === 0) {

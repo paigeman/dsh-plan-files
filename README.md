@@ -65,7 +65,7 @@ Each session has one plan file. Feedback, session resume, and leaving and re-ent
 
 Exact edits preserve text outside their matches, including line endings, a UTF-8 BOM, and the presence or absence of a final newline. Ambiguous matches, overlapping edits, stale versions, and whole-file replacements are rejected. Native filesystem writes to the managed directory are directed to `plan_file`, including nested tool dispatches.
 
-The plugin compares native `exit_plan_mode` input with the saved file and checks the file again before opening review and before returning approval to the native tool. Reads, searches, temporary-directory operations, and other tools retain DSH's existing permissions.
+To open native Plan Review, the Agent calls `plan_file` with `{"action":"submit","version":"<saved version>"}`. The plugin reads that version from disk and passes the complete Markdown to the native reviewer, including when the tool output was clipped. If the version is unavailable, `{"action":"submit"}` selects the current saved version. The plugin checks the file again before the card opens and when the user approves. Existing `exit_plan_mode` calls that supply the exact saved Markdown still work. Reads, searches, temporary-directory operations, and other tools retain DSH's existing permissions.
 
 Shell and other independent processes run under their existing DSH permissions. A process with write access to the plans directory can bypass file-tool restrictions. Version checks detect observed external changes. DSH's filesystem backend still has a check-to-publication race with non-cooperating external writers.
 
@@ -75,7 +75,8 @@ Shell and other independent processes run under their existing DSH permissions. 
 | --------------------- | ---------------------------------- |
 | 0.1.0                 | 0.2.2-rc.3                         |
 | 0.1.1                 | 0.2.2-rc.3                         |
-| 0.1.2 (this checkout) | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5 |
+| 0.1.2                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5 |
+| 0.1.3 (this checkout) | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5 |
 
 The supported DSH versions match `engines.dsh` and the pinned test workspaces. GitHub Actions runs native compatibility tests and packed-plugin checks for each version on Linux, macOS, and Windows. On macOS, real-model Desktop acceptance passed with the standard and PTC presets on DSH `0.2.2-rc.3` and `0.2.2-rc.5`. Terminal acceptance covered `/plan` and Shift+Tab read-only mode on dsh-TUI `0.20.1` with DSH `0.2.2-rc.3` and `0.20.2` with DSH `0.2.2-rc.5`. Linux sandbox behavior remains unverified.
 

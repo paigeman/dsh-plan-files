@@ -9,6 +9,7 @@ export function nativeRuntime() {
   const modules = nativeModules(runtime);
   return {
     version,
+    toolsEntry: pathToFileURL(modules["@deepseek-ai/dsh-tools"]).href,
     load(name) {
       const entry = modules[`@deepseek-ai/${name}`];
       if (!entry) throw new Error(`Native test module ${name} is not pinned.`);
