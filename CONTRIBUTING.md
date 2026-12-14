@@ -8,13 +8,17 @@ Include the DSH version, frontend and its version, operating system, steps to re
 
 ## Set up a development checkout
 
-Fork the repository and create a branch for your change. Use Node.js 24.16.0 to match CI, then install the locked development dependencies from the repository root.
+Fork the repository and create a branch for your change. The plugin requires Node.js 22 or later. To match CI locally, use the version in [`.github/.node-version`](.github/.node-version) for this shell. You can keep your default Node.js version.
+
+Install the locked development dependencies from the repository root.
 
 ```bash
 npm ci --ignore-scripts
 ```
 
-This installs the development tools and private test workspaces under `test/runtimes/`. Each workspace pins the DSH and Cordis libraries for one version of the native tests. The plugin runtime requires Node.js 22 or later.
+This installs the development tools and private test workspaces under `test/runtimes/`. Each workspace pins the DSH and Cordis libraries for one version of the native tests.
+
+To update Node.js for CI and Release, edit `.github/.node-version`. Each workflow resolves the version once and passes it to the remaining jobs. When you run Release manually for an older tag that lacks this file, Release reads it from the commit that supplied the workflow.
 
 ## Make and check a change
 
