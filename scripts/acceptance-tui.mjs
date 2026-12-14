@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -11,14 +11,14 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { artifactDirectory, writeJson } from "./acceptance-control.mjs";
+import { artifactDirectory, withTestRepository, writeJson } from "./acceptance-control.mjs";
 
 // Python's standard library supplies the PTY without a native npm dependency.
 const ptyBridge = String.raw`
@@ -76,6 +76,19 @@ function observation(directory) {
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
 }
 
+function tuiRunning(directory) {
+  const { pid } = observation(directory);
+  if (pid === undefined) return false;
+  assert(Number.isSafeInteger(pid) && pid > 0, "Invalid TUI process identity.");
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
 function renderedIncludes(output, text) {
   return stripVTControlCharacters(output).replace(/\s/g, "").includes(text.replace(/\s/g, ""));
 }
@@ -112,30 +125,54 @@ function cleanupSessions(directory, project) {
   return removed;
 }
 
-export async function tuiAcceptance({ root, frontend, candidate, cli, versions }) {
+export async function tuiAcceptance({ root, candidate, cli, versions }) {
   assert(
     ["darwin", "linux"].includes(process.platform),
     "TUI PTY acceptance requires macOS or Linux.",
   );
-  const directory = artifactDirectory(mkdtempSync(join(root, ".agent-tmp", "tui-")));
-  const project = artifactDirectory(join(directory, "project"));
-  const data = artifactDirectory(join(directory, "u"));
+  const directory = mkdtempSync(join(artifactDirectory(join(root, ".agent-tmp")), "tui-"));
+  const result = {
+    frontend: "dsh-TUI",
+    versions,
+    package: candidate.name,
+    cases: [],
+    cleanup: [],
+    developmentPluginStopped: true,
+    report: join(directory, "report.json"),
+  };
+  try {
+    await withTestRepository(
+      directory,
+      (project) => runTui({ root, candidate, cli, directory, project, result }),
+      {
+        inUse: () => !result.developmentPluginStopped,
+        progress: (update) => Object.assign(result, update),
+      },
+    );
+    result.status = "passed";
+    return result;
+  } catch (error) {
+    result.status = "failed";
+    result.error = {
+      message: error.message,
+      stack: error.stack,
+      causes: error.errors?.map((cause) => cause.message),
+    };
+    throw error;
+  } finally {
+    writeJson(result.report, result);
+    console.log(JSON.stringify(result, null, 2));
+  }
+}
+
+async function runTui({ root, candidate, cli, directory, project, result }) {
+  const home = artifactDirectory(join(directory, "home"));
+  const data = artifactDirectory(join(home, ".dsh-tui"));
   writeJson(join(data, "home.json"), { seen: true });
   writeJson(join(data, "onboarding.json"), { completed: true, version: 1 });
   const sessions = artifactDirectory(join(directory, "sessions"));
   const plans = join(directory, "plans");
-  const initialized = spawnSync("git", ["init", "--quiet", project], { encoding: "utf8" });
-  assert.equal(initialized.status, 0, initialized.stderr);
 
-  const originalPaths = join(frontend, "lib/types/utils/paths.js");
-  const isolatedPaths = join(directory, "paths.mjs");
-  const source = readFileSync(originalPaths, "utf8");
-  const declaration = "export const DATA_DIR = join(homeDir(), '.dsh-tui');";
-  assert.equal(source.split(declaration).length, 2, "Unsupported TUI data-directory adapter.");
-  writeFileSync(
-    isolatedPaths,
-    source.replace(declaration, `export const DATA_DIR = ${JSON.stringify(data)};`),
-  );
   const module = pathToFileURL(join(dirname(candidate.artifact), "package/index.js")).href;
   const preload = join(directory, "isolate.mjs");
   writeFileSync(
@@ -148,10 +185,7 @@ registerHooks({
     // This unpacked fixture lives outside the profile. Use the CLI's host peer.
     if (context.parentURL === ${JSON.stringify(module)} && specifier === "@deepseek-ai/dsh-tools/pipeline")
       return next(specifier, { ...context, parentURL: pathToFileURL(realpathSync(process.argv[1])).href });
-    const result = next(specifier, context);
-    return result.url === ${JSON.stringify(pathToFileURL(originalPaths).href)}
-      ? { ...result, url: ${JSON.stringify(pathToFileURL(isolatedPaths).href)} }
-      : result;
+    return next(specifier, context);
   }
 });
 `,
@@ -186,9 +220,12 @@ registerHooks({
   const raw = join(directory, "terminal.log");
   let terminal = "";
   let exited = false;
-  let exitCode;
   const env = {
     ...process.env,
+    // Keep the installed DSH profile and model credentials, but give TUI its
+    // own preferences and cache regardless of how its JS modules are bundled.
+    HOME: home,
+    DSH_HOME: resolve(process.env.DSH_HOME || join(homedir(), ".dsh")),
     DSH_TUI_UPDATE_ENGINE: "0",
     DSH_TUI_SESSION_ROOT: sessions,
     DSH_TUI_PRESET: "standard",
@@ -201,10 +238,11 @@ registerHooks({
     ["-u", "-c", ptyBridge, cli, "--profile", "dsh-tui", "--patch", overlay],
     { cwd: project, env },
   );
+  result.developmentPluginStopped = false;
   const exit = new Promise((resolveExit) =>
     child.on("close", (code) => {
       exited = true;
-      exitCode = code;
+      result.exitCode = code;
       resolveExit();
     }),
   );
@@ -231,9 +269,7 @@ registerHooks({
     }
   };
   const paste = (text) => child.stdin.write(`\x1b[200~${text}\x1b[201~`);
-  const cases = [];
   let failure;
-  let cleanup = [];
   try {
     await waitFor(
       (state) =>
@@ -354,7 +390,7 @@ registerHooks({
         "native approval and Plan Mode exit",
       );
       assert.equal(readFileSync(saved.path, "utf8"), revised);
-      cases.push({
+      result.cases.push({
         entry,
         savedFile: saved.path,
         exactRevision: true,
@@ -376,7 +412,7 @@ registerHooks({
     );
     child.stdin.write("\x04");
     await Promise.race([exit, setTimeout(15000)]);
-    assert(exited && exitCode === 0, "TUI did not exit cleanly.");
+    assert(exited && result.exitCode === 0, "TUI did not exit cleanly.");
   } catch (error) {
     failure = error;
   } finally {
@@ -390,30 +426,16 @@ registerHooks({
       }
     }
     try {
-      cleanup = cleanupSessions(directory, project);
+      result.developmentPluginStopped = exited && !tuiRunning(directory);
+      assert(result.developmentPluginStopped, "The TUI process is still running.");
+      result.cleanup = cleanupSessions(directory, project);
       if (observation(directory).sessionId)
-        assert(cleanup.length > 0, "Test session cleanup has no persistence artifact.");
+        assert(result.cleanup.length > 0, "Test session cleanup has no persistence artifact.");
     } catch (error) {
       failure = failure
         ? new AggregateError([failure, error], "TUI acceptance and cleanup failed.")
         : error;
     }
   }
-  const report = join(directory, "report.json");
-  const result = {
-    status: failure ? "failed" : "passed",
-    frontend: "dsh-TUI",
-    versions,
-    package: candidate.name,
-    cases,
-    cleanup,
-    developmentPluginStopped: exited,
-    exitCode,
-    ...(failure ? { error: { message: failure.message, stack: failure.stack } } : {}),
-    report,
-  };
-  writeJson(report, result);
-  console.log(JSON.stringify(result, null, 2));
   if (failure) throw failure;
-  return result;
 }

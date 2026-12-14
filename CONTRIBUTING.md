@@ -82,13 +82,13 @@ Keep DSH Desktop open, signed in, and idle, then run this from the checkout.
 npm run test:desktop
 ```
 
-The runner installs or refreshes the private `dsh-plan-files-dev` package with a `plan-files-dev` component and `[DEV]` titles. It connects a development controller through an owned block in the Desktop profile's `cordis.patch.yml`. Profile backups, candidate packages, synthetic projects, plans, and reports stay under `.agent-tmp/acceptance/`. Keep the checkout in place while using the controller.
+The runner installs or refreshes the private `dsh-plan-files-dev` package with a `plan-files-dev` component and `[DEV]` titles. It connects a development controller through an owned block in the Desktop profile's `cordis.patch.yml`. Profile backups, candidate packages, plans, and reports stay under `.agent-tmp/acceptance/`. Keep the checkout in place while using the controller.
 
 Acceptance uses Desktop's configured real model and normal model quota. It checks plan creation, the path passed to the frontend, natural-language feedback, exact revision, native approval, and reuse of the file after Plan Mode re-entry with the standard and PTC presets. The runner checks for active conversations before switching this project's plugin.
 
-Cleanup stops the owned test Agents, removes their saved conversations, restores the stable component states, and turns off the development bundle, component, and controller. Plan files and reports are retained for inspection. Cleanup failures fail the acceptance run.
+Cleanup stops the test Agents, removes their saved conversations and temporary Git repository, restores the stable component states, and turns off the development bundle, component, and controller.
 
-The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3` and `0.2.2-rc.5`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
+The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3`, `0.2.2-rc.5`, and `0.3.0-rc.1`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
 
 For controller diagnostics, use the following commands after preparing a matching candidate with `npm run test:desktop`.
 
@@ -113,17 +113,23 @@ The runner loads a development component through an isolated overlay and operate
 
 On re-entry the runner expands the saved Markdown and clips the model-facing plan receipt to 2,048 characters. It compares the full native review body with the file before and after feedback. The receipt budget belongs to this test fixture.
 
-Preferences, storage, session records, plans, and terminal output stay under a fresh `.agent-tmp/tui-*` directory. The runner removes its test conversations after exit, and the development component stops with the process. Reports and approved plans are retained.
+The child process uses a fresh `HOME` under `.agent-tmp/tui-*` for TUI preferences and caches. It keeps the installed profile and authentication through `DSH_HOME`. The overlay redirects storage, session records, and plans to the test directory. The development component stops with the process. After exit, the runner removes the test conversations and temporary Git repository. It keeps the report, terminal log, and approved plans.
 
 The runner checks the actual CLI version against the plugin's test matrix and the frontend's DSH peer range. Set `DSH_TUI_PACKAGE` to the frontend's `package.json` and `DSH_CLI` to the engine command when using other installation paths. For a configuration-only check, run `npm run test:tui:config`.
 
-To upgrade a mise-managed DSH installation and its `dsh-tui` profile before running terminal acceptance, supply the exact target versions.
+For installations that launch with `DSH_TUI_UPDATE_ENGINE=0 dsh --profile dsh-tui`, mise manages the DSH core and the profile contains `@deepseek-harness-tui/dsh-tui`. Supply both target versions to upgrade and run acceptance.
 
 ```bash
-npm run test:tui:upgrade -- 0.2.2-rc.5 0.20.2
+npm run test:tui:upgrade -- 0.3.0-rc.1 0.21.2
 ```
 
-For the upgrade from `0.20.1` and `rc.3`, the runner updates the TUI profile under `rc.3` first because `0.20.2` supports both cores. It then installs `rc.5` through mise and checks both installed versions. If only the installed frontend supports both cores, the runner installs the core first. A transition with no compatible intermediate pair requires a separate upgrade to a compatible release before retrying. Plain `test:tui` uses the installed versions as-is.
+When upgrading from DSH `0.2.2-rc.5` and TUI `0.20.2`, the runner first uses the existing CLI to update the profile to `0.21.2`, which supports both cores. It then installs `0.3.0-rc.1` through mise, selects the exact CLI with `mise which`, and checks both versions. If only the installed frontend supports both cores, the runner installs the core first. If neither order works, select a compatible intermediate release. Plain `test:tui` uses the CLI on `PATH` unless `DSH_CLI` is set.
+
+## Check acceptance cleanup
+
+Both runners create a fresh `project/` under the run directory. Even if setup or a test fails, the runner checks that the project is idle and still matches the empty repository it created, including hidden files and Git metadata. It only removes that run's unchanged repository.
+
+Check `repositoryCleanup` in the acceptance report for the project path and deletion status. If a check fails, the runner keeps the repository, records the reason, and fails the run. Inspect the directory before retrying. Later runs leave earlier projects alone.
 
 ## Open a pull request
 

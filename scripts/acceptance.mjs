@@ -267,7 +267,7 @@ function tuiFrontend() {
   );
   const pkg = JSON.parse(readFileSync(frontend, "utf8"));
   assert.equal(pkg.name, tuiPackage);
-  return { frontend: dirname(frontend), pkg };
+  return pkg;
 }
 
 function tuiSupports(pkg, dsh) {
@@ -289,7 +289,7 @@ function tuiCommand(command, args) {
 }
 
 function tuiConfig(cli = process.env.DSH_CLI ?? "dsh", expected) {
-  const { frontend, pkg } = tuiFrontend();
+  const pkg = tuiFrontend();
   const dsh = tuiCommand(cli, ["--version"]);
   const versions = { dsh, tui: pkg.version };
   if (expected) assert.deepEqual(versions, expected, "TUI upgrade selected unexpected versions.");
@@ -323,7 +323,7 @@ function tuiConfig(cli = process.env.DSH_CLI ?? "dsh", expected) {
   };
   writeJson(join(directory, "tui-compatibility.json"), result);
   console.log(JSON.stringify(result, null, 2));
-  return { cli, frontend, candidate, versions };
+  return { cli, candidate, versions };
 }
 
 async function upgradeTui(args) {
@@ -340,7 +340,7 @@ async function upgradeTui(args) {
   const tool = `npm:@deepseek-ai/dsh@${dsh}`;
   const currentCli = tuiCommand("mise", ["which", "dsh"]);
   const currentDsh = tuiCommand(currentCli, ["--version"]);
-  const current = tuiFrontend().pkg;
+  const current = tuiFrontend();
   assert(
     gte(dsh, currentDsh) && gte(tui, current.version),
     "TUI acceptance upgrades require nondecreasing versions.",
@@ -378,7 +378,7 @@ async function upgradeTui(args) {
       `${tuiPackage}@${tui}`,
       "--ignore-scripts",
     ]);
-    assert.equal(tuiFrontend().pkg.version, tui, "The dsh-tui profile did not update.");
+    assert.equal(tuiFrontend().version, tui, "The dsh-tui profile did not update.");
   };
   if (frontendFirst) updateFrontend(currentCli);
   if (dsh !== currentDsh) {

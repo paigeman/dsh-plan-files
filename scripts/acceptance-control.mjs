@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -9,12 +9,14 @@ import {
   readdirSync,
   lstatSync,
   realpathSync,
+  rmdirSync,
   unlinkSync,
   watch,
   renameSync,
 } from "node:fs";
-import { dirname, join, resolve, relative, isAbsolute } from "node:path";
+import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 export const name = "plan-files-acceptance-control-dev";
 export const inject = [
@@ -45,21 +47,108 @@ export function controlPatch(previous, component, directory, revision, disabled 
 
 const begin = "# BEGIN dsh-plan-files development acceptance";
 const end = "# END dsh-plan-files development acceptance";
+const temporary = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".agent-tmp");
 
 export function artifactDirectory(path) {
   const absolute = resolve(path);
-  const temporary = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".agent-tmp");
-  assert(!existsSync(temporary) || !lstatSync(temporary).isSymbolicLink());
   const nested = relative(temporary, absolute);
   assert(
     !isAbsolute(nested) && !nested.startsWith(".."),
     "Acceptance output must stay under .agent-tmp.",
   );
-  mkdirSync(absolute, { recursive: true, mode: 0o700 });
-  assert(!lstatSync(absolute).isSymbolicLink(), "Refusing symlink acceptance directory.");
-  const canonical = relative(realpathSync(temporary), realpathSync(absolute));
-  assert(!isAbsolute(canonical) && !canonical.startsWith(".."));
+  let current = temporary;
+  for (const part of ["", ...nested.split(sep).filter(Boolean)]) {
+    current = join(current, part);
+    mkdirSync(current, { recursive: true, mode: 0o700 });
+    assert(lstatSync(current).isDirectory(), "Refusing symlink acceptance directory.");
+  }
+  assert.equal(realpathSync(absolute), absolute, "Acceptance directory path changed.");
   return absolute;
+}
+
+function repositoryEntry(path, expectedSize) {
+  assert(path.startsWith(temporary + sep), "Test repository must stay under .agent-tmp.");
+  assert.equal(realpathSync(path), path, `Repository path changed: ${path}`);
+  const stat = lstatSync(path);
+  if (process.getuid) assert.equal(stat.uid, process.getuid(), `Unexpected owner: ${path}`);
+  const identity = { dev: stat.dev, ino: stat.ino, mode: stat.mode };
+  if (stat.isDirectory()) return { ...identity, directory: true };
+  assert(stat.isFile() && stat.nlink === 1, `Unexpected repository entry: ${path}`);
+  if (expectedSize !== undefined)
+    assert.equal(stat.size, expectedSize, `Repository changed: ${path}`);
+  return {
+    ...identity,
+    size: stat.size,
+    hash: createHash("sha256").update(readFileSync(path)).digest("hex"),
+  };
+}
+
+function trackGitEntries(entries, path) {
+  const entry = repositoryEntry(path);
+  entries.set(path, entry);
+  if (entry.directory) {
+    for (const child of readdirSync(path)) trackGitEntries(entries, join(path, child));
+  }
+}
+
+function removeTestRepository(entries) {
+  const verify = (path, expected) => {
+    assert(
+      isDeepStrictEqual(repositoryEntry(path, expected.size), expected),
+      `Repository changed: ${path}`,
+    );
+  };
+  // Check every entry, including ignored files and Git metadata, before the first unlink.
+  for (const [path, entry] of entries) {
+    verify(path, entry);
+    if (!entry.directory) continue;
+    for (const child of readdirSync(path)) {
+      const file = join(path, child);
+      assert(entries.has(file), `Unexpected repository entry: ${file}`);
+    }
+  }
+  // Never recursively remove a directory. Even a late addition must survive.
+  for (const [path, entry] of [...entries].reverse()) {
+    verify(path, entry);
+    if (entry.directory) rmdirSync(path);
+    else unlinkSync(path);
+  }
+}
+
+export async function withTestRepository(directory, operation, { inUse, progress } = {}) {
+  assert(repositoryEntry(directory).directory, "Expected an acceptance run directory.");
+  const project = join(directory, "project");
+  mkdirSync(project, { mode: 0o700 });
+  const entries = new Map();
+  const errors = [];
+  let result;
+  try {
+    entries.set(project, repositoryEntry(project));
+    // Ignore inherited repository paths and templates when creating the empty fixture.
+    execFileSync("git", ["init", "--quiet", "--template=", project], {
+      stdio: "pipe",
+      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+    });
+    trackGitEntries(entries, join(project, ".git"));
+    result = await operation(project);
+  } catch (error) {
+    errors.push(error);
+  }
+  const repositoryCleanup = [];
+  try {
+    assert(entries.has(project), "Missing repository ownership record.");
+    assert(!(await inUse?.(project)), "A DSH Agent or TUI process still uses this repository.");
+    removeTestRepository(entries);
+    repositoryCleanup.push({ project, deleted: true });
+  } catch (error) {
+    repositoryCleanup.push({ project, deleted: false, error: error.message });
+    errors.push(error);
+  }
+  progress?.({ repositoryCleanup });
+  if (!repositoryCleanup[0].deleted)
+    throw new AggregateError(errors, "Test repository cleanup failed.");
+  if (errors.length) throw errors[0];
+  return { ...result, repositoryCleanup };
 }
 
 export function writeJson(path, value) {
@@ -146,7 +235,7 @@ export async function disposeTestSession(ctx, owned) {
   return { sessionId: owned.id, deleted: true };
 }
 
-async function acceptance(ctx, directory, signal, progress, ownedSessions, reviewed) {
+async function acceptance(ctx, directory, project, signal, progress, ownedSessions, reviewed) {
   assertIdle(ctx);
   const before = await entries(ctx);
   const cases = [];
@@ -173,8 +262,6 @@ async function acceptance(ctx, directory, signal, progress, ownedSessions, revie
     const composer = ctx.sessionController.agents;
     assert.equal(typeof composer?.composeAgent, "function", "Unsupported DSH acceptance adapter.");
     assert.equal(typeof composer.agentOptions, "function", "Unsupported DSH model adapter.");
-    const project = artifactDirectory(join(directory, "project"));
-    execFileSync("git", ["init", "--quiet", project], { stdio: "pipe" });
     for (const preset of ["standard", "ptc"]) {
       const composition = await composer.composeAgent(preset);
       const id = `session-${randomUUID()}`;
@@ -425,14 +512,21 @@ export function apply(ctx, config) {
             };
           else if (request.op === "test") {
             ownedSessions.clear();
-            value = await acceptance(
-              ctx,
-              artifactDirectory(join(directory, "runs", request.id)),
-              AbortSignal.any([lifetime.signal, AbortSignal.timeout(240000)]),
-              (progress) =>
-                writeJson(output, { ...JSON.parse(readFileSync(output, "utf8")), ...progress }),
-              ownedSessions,
-              reviewed,
+            const run = artifactDirectory(join(directory, "runs", request.id));
+            const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(240000)]);
+            const progress = (update) =>
+              writeJson(output, { ...JSON.parse(readFileSync(output, "utf8")), ...update });
+            value = await withTestRepository(
+              run,
+              (project) => acceptance(ctx, run, project, signal, progress, ownedSessions, reviewed),
+              {
+                progress,
+                inUse: (project) =>
+                  ctx.agents.list().some((agent) => {
+                    const cwd = agent.session?.header?.cwd;
+                    return cwd === project || cwd?.startsWith(project + sep);
+                  }),
+              },
             );
           } else if (request.op === "off") {
             if (
