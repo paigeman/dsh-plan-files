@@ -6,12 +6,21 @@ import { nativeRuntimes } from "../scripts/test-native.mjs";
 import { nativeRuntime } from "./native-runtime.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const unverifiedVersions = ["0.2.2-rc.2", "0.2.2-rc.6", "0.2.2", "0.2.3-rc.1", "0.3.0"];
+const unverifiedVersions = [
+  "0.2.2-rc.2",
+  "0.2.2-rc.6",
+  "0.2.2",
+  "0.2.3-rc.1",
+  "0.3.0-alpha.1",
+  "0.3.0-rc.2",
+  "0.3.0",
+];
 
 test("DSH engines and README tables match the tested matrix and exclude unverified releases", () => {
   const versions = nativeRuntimes().map((runtime) => runtime.version);
   assert.ok(versions.length > 0);
   assert.equal(pkg.engines.dsh, versions.join(" || "));
+  assert.equal(pkg.peerDependencies["@deepseek-ai/dsh-tools"], pkg.engines.dsh);
   for (const name of ["README.md", "README.zh-CN.md"]) {
     const row = readFileSync(new URL(`../${name}`, import.meta.url), "utf8")
       .split("\n")

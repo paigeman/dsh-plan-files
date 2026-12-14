@@ -4,21 +4,28 @@ import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compare, valid } from "semver";
+import { compare, gte, valid } from "semver";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const nativePackages = [
+const commonPackages = [
   "@deepseek-ai/cordis",
   "@deepseek-ai/cordis-plugin-loader",
   "@deepseek-ai/dsh-app-boot",
   "@deepseek-ai/dsh-fs-local",
   "@deepseek-ai/dsh-plan-mode",
   "@deepseek-ai/dsh-session",
-  "@deepseek-ai/dsh-tool-executor-native",
   "@deepseek-ai/dsh-tool-fs",
   "@deepseek-ai/dsh-tool-str-replace-editor",
   "@deepseek-ai/dsh-tools",
 ];
+
+function nativePackages(version) {
+  // DSH 0.3 split session storage from the API and replaced executors with registries.
+  const extra = gte(version, "0.3.0-rc.1")
+    ? ["dsh-session-data", "dsh-session-store", "dsh-tool-registry-native", "dsh-tool-registry-ptc"]
+    : ["dsh-tool-executor-native"];
+  return [...commonPackages, ...extra.map((name) => `@deepseek-ai/${name}`)];
+}
 
 export function nativeRuntimes() {
   const directory = join(root, "test", "runtimes");
@@ -29,7 +36,7 @@ export function nativeRuntimes() {
       const manifest = join(directory, entry.name, "package.json");
       const pkg = JSON.parse(readFileSync(manifest, "utf8"));
       assert.equal(pkg.private, true, "Native test workspaces must remain private.");
-      for (const name of nativePackages) {
+      for (const name of nativePackages(entry.name)) {
         const version = pkg.devDependencies?.[name];
         assert.equal(valid(version), version, `${name} must have an exact test version.`);
         if (name.startsWith("@deepseek-ai/dsh-")) assert.equal(version, entry.name);
@@ -45,7 +52,7 @@ export function nativeModules(runtime) {
     assert.equal(JSON.parse(readFileSync(manifest, "utf8")).version, runtime.version);
   const require = createRequire(manifest);
   const modules = {};
-  for (const name of nativePackages) {
+  for (const name of nativePackages(runtime.version)) {
     const entry = realpathSync(require.resolve(name));
     const pkg = JSON.parse(readFileSync(join(dirname(entry), "..", "package.json"), "utf8"));
     assert.equal(pkg.name, name);
@@ -58,6 +65,9 @@ export function nativeModules(runtime) {
       modules["@deepseek-ai/cordis"],
       "Native libraries must share the test context's Cordis instance.",
     );
+  modules["@deepseek-ai/dsh-tools/pipeline"] = realpathSync(
+    require.resolve("@deepseek-ai/dsh-tools/pipeline"),
+  );
   return modules;
 }
 

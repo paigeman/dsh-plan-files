@@ -40,6 +40,38 @@ const parameters = {
   },
 };
 
+function registerPlanTool(tools, tool) {
+  if (!tools.include) {
+    tools.register(tool, { when: ({ agent }) => planning(agent) });
+    return;
+  }
+  // DSH 0.3 lists unscoped tools for configuration, then queries each Agent's
+  // view for declarations and execution. Preset scopes have no session.
+  const visible = (scope) => scope === undefined || (scope.session && planning(scope));
+  tools.include({
+    get: (name, scope) => (name === tool.name && visible(scope) ? tool : undefined),
+    getAll: (scope) => (visible(scope) ? [tool] : []),
+  });
+}
+
+function reviewPipeline(ctx, exec) {
+  if (!ctx.tools.setRoot) return new ToolExecutionPipeline(ctx);
+  return new ToolExecutionPipeline(ctx, {
+    get(name, agent, step) {
+      const entry = ctx.tools.get(name, agent);
+      if (entry) return !step || step.declares(entry) ? entry : undefined;
+
+      // A 0.3 PTC root exposes only run_code through tools.get(). Resolve
+      // nested calls against both the captured SDK and the live bindings.
+      if (!exec.parent) return;
+      const root = ctx.tools.selectBaseRoot?.(agent);
+      if (!root?.bindings || (step && !root.declaredBy(step))) return;
+      const binding = root.bindings(agent, step).find((tool) => tool.name === name);
+      if (binding && root.bindings(agent).includes(binding)) return binding;
+    },
+  });
+}
+
 export async function apply(ctx, config = {}) {
   const directory =
     config.plansDir ?? join(process.env.DSH_HOME || join(homedir(), ".dsh"), "plans");
@@ -50,79 +82,77 @@ export async function apply(ctx, config = {}) {
     return stores.get(agent.session);
   };
   const reviews = new Map();
-  const pipeline = new ToolExecutionPipeline(ctx);
   const submittedVersions = new Map();
   const denials = new Map();
   const lifetime = new AbortController();
   ctx.effect(() => () => lifetime.abort());
 
-  ctx.tools.register(
-    {
-      name: "plan_file",
-      description:
-        "Read, create, precisely edit, or submit this session's Markdown plan. Read first on entering Plan Mode. Create only if this session has no plan. Reuse the file after feedback, resume, and re-entry. Use action submit to open native Plan Review from disk. Send the saved version when available. Omit the plan body and path.",
-      parameters,
-      output: {
-        schema: {
-          oneOf: [
-            {
-              type: "object",
-              additionalProperties: false,
-              required: ["protocol", "episode", "path", "version", "content"],
-              properties: Object.fromEntries(
-                ["protocol", "episode", "path", "version", "content"].map((key) => [
-                  key,
-                  { type: "string" },
-                ]),
-              ),
-            },
-            {
-              type: "object",
-              additionalProperties: false,
-              required: ["approved"],
-              properties: { approved: { type: "boolean" } },
-            },
-          ],
-        },
-        render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
+  registerPlanTool(ctx.tools, {
+    name: "plan_file",
+    description:
+      "Read, create, precisely edit, or submit this session's Markdown plan. Read first on entering Plan Mode. Create only if this session has no plan. Reuse the file after feedback, resume, and re-entry. Use action submit to open native Plan Review from disk. Send the saved version when available. Omit the plan body and path.",
+    parameters,
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["protocol", "episode", "path", "version", "content"],
+            properties: Object.fromEntries(
+              ["protocol", "episode", "path", "version", "content"].map((key) => [
+                key,
+                { type: "string" },
+              ]),
+            ),
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["approved"],
+            properties: { approved: { type: "boolean" } },
+          },
+        ],
       },
-      async execute(args, exec) {
-        const store = storeFor(exec.agent);
-        if (args.action !== "submit") return store.tool(args, exec);
-        if (Object.keys(args).some((key) => key !== "action" && key !== "version"))
-          throw new Error("Submit accepts only the action and an optional saved version.");
-        const saved = await store.tool({ action: "read" }, exec);
-        if (args.version !== undefined && args.version !== saved.version)
-          throw new Error("The plan changed. Read it again before submitting.");
-
-        // Release the file lock before nested dispatch. The exit tool acquires it
-        // again and checks the captured version, even if the bytes still match.
-        submittedVersions.set(exec.token, saved.version);
-        try {
-          const prepared = await pipeline.prepare({
-            name: "exit_plan_mode",
-            arguments: { plan: saved.content },
-            callId: randomUUID(),
-            parent: exec.token,
-            rootCallId: exec.rootCallId,
-            toolSet: exec.toolSet,
-            agent: exec.agent,
-            signal: AbortSignal.any([exec.signal, lifetime.signal]),
-          });
-          const outcome =
-            prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
-          const result = await pipeline.complete(prepared.exec, outcome);
-          for (const context of result.additionalContexts ?? []) exec.deferContext(context);
-          if (result.isError) throw new Error(result.error.message);
-          if (result.concludesTurn) exec.concludeTurn();
-          return result.value;
-        } finally {
-          submittedVersions.delete(exec.token);
-        }
-      },
+      render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
     },
-    { when: ({ agent }) => planning(agent) },
-  );
+    async execute(args, exec) {
+      const store = storeFor(exec.agent);
+      if (args.action !== "submit") return store.tool(args, exec);
+      if (Object.keys(args).some((key) => key !== "action" && key !== "version"))
+        throw new Error("Submit accepts only the action and an optional saved version.");
+      const saved = await store.tool({ action: "read" }, exec);
+      if (args.version !== undefined && args.version !== saved.version)
+        throw new Error("The plan changed. Read it again before submitting.");
+
+      // Release the file lock before nested dispatch. The exit tool acquires it
+      // again and checks the captured version, even if the bytes still match.
+      const pipeline = reviewPipeline(ctx, exec);
+      submittedVersions.set(exec.token, saved.version);
+      try {
+        const prepared = await pipeline.prepare({
+          name: "exit_plan_mode",
+          arguments: { plan: saved.content },
+          callId: randomUUID(),
+          ...(ctx.tools.setRoot
+            ? { parent: { token: exec.token, host: exec.host }, toolStep: exec.toolStep }
+            : { parent: exec.token, toolSet: exec.toolSet }),
+          rootCallId: exec.rootCallId,
+          agent: exec.agent,
+          signal: AbortSignal.any([exec.signal, lifetime.signal]),
+        });
+        const outcome =
+          prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
+        const result = await pipeline.complete(prepared.exec, outcome);
+        for (const context of result.additionalContexts ?? []) exec.deferContext(context);
+        if (result.isError) throw new Error(result.error.message);
+        if (result.concludesTurn) exec.concludeTurn();
+        return result.value;
+      } finally {
+        submittedVersions.delete(exec.token);
+      }
+    },
+  });
 
   ctx.systemPrompt.section({
     name: "plan-files:workflow",
@@ -204,7 +234,7 @@ export async function apply(ctx, config = {}) {
     return store.exclusive(exec.agent.session.id, async () => {
       const current = await store.current(exec.agent, exec.signal);
       const snapshot = await store.snapshot(current.path, exec.signal);
-      const submittedVersion = submittedVersions.get(exec.parent);
+      const submittedVersion = submittedVersions.get(exec.parent?.token ?? exec.parent);
       if (submittedVersion !== undefined && submittedVersion !== snapshot.version)
         throw new Error(
           "The plan changed before review opened. Submit the current saved file again.",

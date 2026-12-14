@@ -61,13 +61,15 @@ Use synthetic plans in regression tests. Changes to editing and approval should 
 
 ## Maintain DSH compatibility
 
-The current runtime matrix covers DSH `0.2.2-rc.3`, `0.2.2-rc.4`, and `0.2.2-rc.5`. The private test workspaces, `engines.dsh`, and both README support tables must agree. Compatibility tests check that agreement and use DSH's own compatibility checker.
+The current runtime matrix covers DSH `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5`, and `0.3.0-rc.1`. Compatibility tests compare the private workspaces, `engines.dsh`, the `@deepseek-ai/dsh-tools` peer range, and both README support tables. They also run DSH's own compatibility checker.
+
+DSH 0.2 uses the native tool executor. In `0.3.0-rc.1`, the tests build sessions with the separate session store and exercise both native and PTC registries. The PTC root exposes `run_code` directly and makes `exit_plan_mode` available as a program binding. Recheck the internal `selectBaseRoot` lookup on each DSH upgrade. A submission must fail if the current review tool differs from the one declared for the model step.
 
 To add a supported DSH version, follow these steps.
 
 1. Check the filesystem's versioned writes, tool guards and execution wrappers, PlanMode controller, and native review contracts against the existing implementation.
 2. Add a private workspace under `test/runtimes/<DSH version>/package.json`. Pin the packages used by the existing workspace to exact matching DSH, Cordis, and Loader versions.
-3. Update `engines.dsh` and both README support tables, then update the lockfile with `npm install --ignore-scripts`.
+3. Update `engines.dsh`, the tools peer range, and both README support tables, then update the lockfile with `npm install --ignore-scripts`.
 4. Run `npm run check`. CI derives its operating-system and DSH-version matrix from the workspaces automatically.
 
 List tested DSH release candidates explicitly in the engine declaration. When changing the supported versions, update the workspaces, engine declaration, and support tables together.

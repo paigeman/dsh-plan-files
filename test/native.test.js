@@ -33,9 +33,10 @@ const peer = registerHooks({
 const plugin = await import(entry).finally(() => peer.deregister());
 const { Context } = await runtime.load("cordis");
 const { default: LocalFileSystem } = await runtime.load("dsh-fs-local");
-const { ToolsService, assertSupportedJsonSchema } = await runtime.load("dsh-tools");
-const { NativeToolExecutor } = await runtime.load("dsh-tool-executor-native");
-const { Session } = await runtime.load("dsh-session");
+const { ToolsService, assertSupportedJsonSchema, projectToolSchema } =
+  await runtime.load("dsh-tools");
+const { ToolStep, ToolExecutionPipeline } = await runtime.load("dsh-tools/pipeline");
+const sessions = await runtime.load("dsh-session");
 const { PlanModeController } = await runtime.load("dsh-plan-mode");
 const { Loader, Group } = await runtime.load("cordis-plugin-loader");
 const fileTools = await runtime.load("dsh-tool-fs");
@@ -133,7 +134,23 @@ test("Desktop controller revisions replace their loader entry without restarting
   assert.equal(loader.resolve(secondId).fiber.uid, null);
 });
 
-async function setup(t) {
+async function createSession(ctx) {
+  const id = `session-${randomUUID()}`;
+  if (sessions.Session) return sessions.Session.create(id, undefined, undefined);
+  const { Session } = await runtime.load("dsh-session-store");
+  const { ArraySessionData, SessionDataService } = await runtime.load("dsh-session-data");
+  const log = sessions.checkSessionLog(
+    id,
+    sessions.buildSessionHeader(id),
+    undefined,
+    undefined,
+    "snapshot",
+  );
+  const data = new ArraySessionData(log, new SessionDataService(ctx));
+  return Session.fromData(data, { mode: "create" });
+}
+
+async function setup(t, { ptc = false } = {}) {
   const temporary = resolve(".agent-tmp");
   mkdirSync(temporary, { recursive: true });
   assert(!lstatSync(temporary).isSymbolicLink());
@@ -170,8 +187,22 @@ async function setup(t) {
   });
   new LocalFileSystem(ctx, { cwd: directory, diffBasisMaxBytes: 1024 * 1024 });
   new ToolsService(ctx);
-  const executor = new NativeToolExecutor(ctx);
-  ctx.tools.setExecutor(executor);
+  let pipeline;
+  let program;
+  if (ptc) {
+    const { PtcToolRegistry } = await runtime.load("dsh-tool-registry-ptc");
+    program = new PtcToolRegistry(ctx, { name: "run_code" });
+    program.mountRoot();
+    pipeline = program.pipeline;
+  } else if (ToolStep) {
+    await ctx.plugin(await runtime.load("dsh-tool-registry-native"));
+    pipeline = new ToolExecutionPipeline(ctx, ctx.tools);
+  } else {
+    const { NativeToolExecutor } = await runtime.load("dsh-tool-executor-native");
+    const executor = new NativeToolExecutor(ctx);
+    ctx.tools.setExecutor(executor);
+    pipeline = executor.pipeline;
+  }
   await ctx.plugin(Loader);
   const loader = ctx.get("loader");
   loader.builtins.group = Group;
@@ -200,33 +231,45 @@ async function setup(t) {
   let answer = async () => ({ answers: [{ id: "plan-review", selected: ["Approve"] }] });
   // An already-mounted UI answerer must still be wrapped by the plugin's revalidation.
   ctx.on("user-questions/request", (request) => answer(request));
-  const session = Session.create(`session-${randomUUID()}`, undefined, undefined);
+  const session = await createSession(ctx);
   const agent = { id: session.id, session, ctx, status: "idle", inject() {} };
   agents.list = () => [agent];
   const pluginFiber = await ctx.plugin(plugin, { plansDir: join(directory, "plans") });
   plan.set(agent, true);
   const signal = new AbortController().signal;
   const call = async (name, args, lineage = {}) => {
-    const toolSet = await ctx.tools.resolve({
+    const toolStep = lineage.toolStep ?? ToolStep?.capture(ctx.tools, agent);
+    if (toolStep && !program && !lineage.parent) {
+      const batch = await ctx.tools.execute({
+        calls: [{ type: "tool-call", id: randomUUID(), name, arguments: args }],
+        agent,
+        signal,
+        toolStep,
+      });
+      return batch.results[0].result;
+    }
+    const toolSet = await ctx.tools.resolve?.({
       agent,
       signal,
       modelSelection: { provider: "offline", model: "offline" },
     });
     try {
-      const prepared = await executor.pipeline.prepare({
+      const prepared = await pipeline.prepare({
         callId: randomUUID(),
         name,
         arguments: args,
         agent,
         signal,
         toolSet,
+        toolStep,
+        ...(program && { parent: { token: {}, host: undefined }, rootCallId: randomUUID() }),
         ...lineage,
       });
       const outcome =
-        prepared.kind === "dispatch" ? await executor.pipeline.dispatch(prepared.exec) : prepared;
-      return await executor.pipeline.complete(prepared.exec, outcome);
+        prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
+      return await pipeline.complete(prepared.exec, outcome);
     } finally {
-      toolSet.dispose?.();
+      toolSet?.dispose?.();
     }
   };
   return {
@@ -236,15 +279,65 @@ async function setup(t) {
     call,
     directory,
     pluginFiber,
+    program,
     answer: (handler) => {
       answer = handler;
     },
   };
 }
 
+if (ToolStep) {
+  for (const ptc of [false, true]) {
+    test(`${ptc ? "PTC" : "native"} registry scopes plan_file and pins the review tool per step`, async (t) => {
+      const f = await setup(t, { ptc });
+      const { ctx, agent, program, plan } = f;
+      const visible = (scope) =>
+        (program ? program.bindings(scope) : ctx.tools.getAll(scope)).some(
+          (tool) => tool.name === "plan_file",
+        );
+      assert.equal(visible(agent), true);
+      assert.equal(visible({}), false);
+      assert.equal(visible({ session: { header: { origin: "subagent" } } }), false);
+      plan.set(agent, false);
+      assert.equal(visible(agent), false);
+      plan.set(agent, true);
+      const content = "# Registered plan\nKeep all of this text.";
+      const created = await f.call("plan_file", { action: "create", title: "registry", content });
+      assert.equal(created.isError, false, JSON.stringify(created));
+      const step = ToolStep.capture(ctx.tools, agent);
+      program?.bindings(agent, step);
+      await ctx.loader.resolve("plan-mode").fiber.restart();
+      await ctx.loader.await();
+      let opened = 0;
+      f.answer(async ({ questions: [question] }) => {
+        opened++;
+        assert.equal(question.detail, content);
+        assert.equal(question.intent.callId, undefined);
+        return { answers: [{ id: question.id, selected: ["Approve"] }] };
+      });
+      const submit = (lineage) =>
+        f.call("plan_file", { action: "submit", version: created.value.version }, lineage);
+      assert.equal((await submit({ toolStep: step })).isError, true);
+      assert.equal(opened, 0);
+      const unguard = ctx.tools.guard((exec) =>
+        exec.name === "exit_plan_mode" ? "Review disabled" : undefined,
+      );
+      assert.match((await submit()).error.message, /Review disabled/);
+      unguard();
+      assert.equal(opened, 0);
+      const approved = await submit();
+      assert.equal(approved.isError, false, JSON.stringify(approved));
+      assert.deepEqual(approved.value, { approved: true });
+      assert.equal(opened, 1);
+    });
+  }
+}
+
 test("native schema, precise edits, feedback, and approval across Plan Mode re-entry", async (t) => {
   const f = await setup(t);
-  const schema = f.ctx.tools.schemas(f.agent).find((schema) => schema.name === "plan_file");
+  const schema = ToolStep
+    ? projectToolSchema(f.ctx.tools.get("plan_file", f.agent), false)
+    : f.ctx.tools.schemas(f.agent).find((schema) => schema.name === "plan_file");
   assert(schema);
   assertSupportedJsonSchema(schema.parameters);
   const created = await f.call("plan_file", {
@@ -479,7 +572,10 @@ test("native and nested dispatch enforce managed-file denials while other paths 
       const result = await f.call(
         "write",
         { file_path: path, content: "# Nested overwrite" },
-        { parent: exec.token, rootCallId: exec.rootCallId },
+        {
+          parent: ToolStep ? { token: exec.token, host: exec.host } : exec.token,
+          rootCallId: exec.rootCallId,
+        },
       );
       return result.isError;
     },
