@@ -61,9 +61,9 @@ Use synthetic plans in regression tests. Changes to editing and approval should 
 
 ## Maintain DSH compatibility
 
-The current runtime matrix covers DSH `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5`, and `0.3.0-rc.1`. Compatibility tests compare the private workspaces, `engines.dsh`, the `@deepseek-ai/dsh-tools` peer range, and both README support tables. They also run DSH's own compatibility checker.
+The current runtime matrix covers DSH `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5`, `0.3.0-rc.1`, and `0.3.0-rc.2`. Compatibility tests compare the private workspaces, `engines.dsh`, the `@deepseek-ai/dsh-tools` peer range, and both README support tables. They also run DSH's own compatibility checker.
 
-DSH 0.2 uses the native tool executor. In `0.3.0-rc.1`, the tests build sessions with the separate session store and exercise both native and PTC registries. The PTC root exposes `run_code` directly and makes `exit_plan_mode` available as a program binding. Recheck the internal `selectBaseRoot` lookup on each DSH upgrade. A submission must fail if the current review tool differs from the one declared for the model step.
+DSH 0.2 uses the native tool executor. For both DSH 0.3 release candidates, the tests build sessions with the separate session store and exercise both native and PTC registries. The PTC root exposes `run_code` directly and makes `exit_plan_mode` available as a program binding. Recheck the internal `selectBaseRoot` lookup on each DSH upgrade. A submission must fail if the current review tool differs from the one declared for the model step.
 
 To add a supported DSH version, follow these steps.
 
@@ -88,7 +88,7 @@ Acceptance uses Desktop's configured real model and normal model quota. It check
 
 Cleanup stops the test Agents, removes their saved conversations and temporary Git repository, restores the stable component states, and turns off the development bundle, component, and controller.
 
-The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3`, `0.2.2-rc.5`, and `0.3.0-rc.1`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
+The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3`, `0.2.2-rc.5`, `0.3.0-rc.1`, and `0.3.0-rc.2`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
 
 For controller diagnostics, use the following commands after preparing a matching candidate with `npm run test:desktop`.
 
@@ -120,10 +120,10 @@ The runner checks the actual CLI version against the plugin's test matrix and th
 For installations that launch with `DSH_TUI_UPDATE_ENGINE=0 dsh --profile dsh-tui`, mise manages the DSH core and the profile contains `@deepseek-harness-tui/dsh-tui`. Supply both target versions to upgrade and run acceptance.
 
 ```bash
-npm run test:tui:upgrade -- 0.3.0-rc.1 0.21.2
+npm run test:tui:upgrade -- 0.3.0-rc.2 0.21.3
 ```
 
-When upgrading from DSH `0.2.2-rc.5` and TUI `0.20.2`, the runner first uses the existing CLI to update the profile to `0.21.2`, which supports both cores. It then installs `0.3.0-rc.1` through mise, selects the exact CLI with `mise which`, and checks both versions. If only the installed frontend supports both cores, the runner installs the core first. If neither order works, select a compatible intermediate release. Plain `test:tui` uses the CLI on `PATH` unless `DSH_CLI` is set.
+When upgrading from DSH `0.3.0-rc.1` and TUI `0.21.2`, the runner first uses the existing CLI to update the profile to `0.21.3`, which supports both cores. It then installs `0.3.0-rc.2` through mise, selects the exact CLI with `mise which`, and checks both versions. If only the installed frontend supports both cores, the runner installs the core first. If neither order works, select a compatible intermediate release. Plain `test:tui` uses the CLI on `PATH` unless `DSH_CLI` is set.
 
 ## Check acceptance cleanup
 
