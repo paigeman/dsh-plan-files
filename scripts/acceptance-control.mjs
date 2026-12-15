@@ -17,6 +17,7 @@ import {
 import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { isMap, isSeq, parseDocument } from "yaml";
 
 export const name = "plan-files-acceptance-control-dev";
 export const inject = [
@@ -42,7 +43,23 @@ export function controlPatch(previous, component, directory, revision, disabled 
   if (start < 0) return `${previous}${previous.endsWith("\n") ? "" : "\n"}${block}\n`;
   const finish = previous.indexOf(end, start);
   assert(finish > start, "Malformed owned acceptance block.");
-  return previous.slice(0, start) + block + previous.slice(finish + end.length);
+  // Desktop can append unrelated profile entries before the closing comment.
+  // Replace only our standalone insert and keep the rest of the YAML verbatim.
+  const body = previous.slice(start + begin.length, finish);
+  const { contents, errors } = parseDocument(body);
+  const first = isSeq(contents) && contents.items[0];
+  const insert = isMap(first) && first.get("insert");
+  assert(
+    !errors.length &&
+      isSeq(insert) &&
+      first.items.length === 1 &&
+      insert.items.length === 1 &&
+      /^plan-files-acceptance-control-dev-[a-f0-9]{12}$/.test(insert.getIn([0, "id"])),
+    "Malformed owned acceptance block.",
+  );
+  const appended = body.slice(first.range[1]);
+  const rest = previous.slice(finish + end.length);
+  return previous.slice(0, start) + block + (appended ? "\n" + appended : "") + rest;
 }
 
 const begin = "# BEGIN dsh-plan-files development acceptance";

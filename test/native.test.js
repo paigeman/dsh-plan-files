@@ -92,6 +92,23 @@ test("Desktop review actions show and copy a managed plan's path", async () => {
   }
 });
 
+test("Desktop profile updates preserve settings appended inside the controller markers", () => {
+  const end = "# END dsh-plan-files development acceptance";
+  const first = controlPatch("# Existing profile\n", "cordis:first", "/test", "1".repeat(64));
+  const settings = "- id: ui-cua\n  config:\n    enabled: true\n    blockSystemInput: false\n";
+  const updated = first.replace(end, settings + end);
+  const connected = controlPatch(updated, "cordis:second", "/test", "2".repeat(64));
+  const disabled = controlPatch(connected, "cordis:second", "/test", "2".repeat(64), true);
+  for (const patch of [connected, disabled]) {
+    assert.equal(patch.split(settings).length, 2);
+    assert(patch.indexOf(end) < patch.indexOf(settings));
+    assert(!patch.includes("cordis:first"));
+    assert.equal(patch.split("cordis:second").length, 2);
+  }
+  const shared = first.replace(end, "    - id: other-plugin\n" + end);
+  assert.throws(() => controlPatch(shared, "cordis:second", "/test", "2".repeat(64)), /Malformed/);
+});
+
 test("Desktop controller revisions replace their loader entry without restarting the Host", async (t) => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
