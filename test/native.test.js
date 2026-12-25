@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
+import { gte } from "semver";
 import { controlPatch } from "../scripts/acceptance-control.mjs";
 import { nativeRuntime } from "./native-runtime.js";
 
@@ -167,7 +168,7 @@ async function createSession(ctx) {
   return Session.fromData(data, { mode: "create" });
 }
 
-async function setup(t, { ptc = false } = {}) {
+async function setup(t, { ptc = false, allow } = {}) {
   const temporary = resolve(".agent-tmp");
   mkdirSync(temporary, { recursive: true });
   assert(!lstatSync(temporary).isSymbolicLink());
@@ -212,7 +213,7 @@ async function setup(t, { ptc = false } = {}) {
     program.mountRoot();
     pipeline = program.pipeline;
   } else if (ToolStep) {
-    await ctx.plugin(await runtime.load("dsh-tool-registry-native"));
+    await ctx.plugin(await runtime.load("dsh-tool-registry-native"), { allow });
     pipeline = new ToolExecutionPipeline(ctx, ctx.tools);
   } else {
     const { NativeToolExecutor } = await runtime.load("dsh-tool-executor-native");
@@ -534,6 +535,29 @@ test("submit honors native exit tool guards and availability", async (t) => {
   assert.equal(opened, false);
   assert.deepEqual(f.plan.get(f.agent), { active: true });
 });
+
+if (gte(runtime.version, "0.3.0-rc.3")) {
+  test("submit respects a native allowlist that omits exit_plan_mode", async (t) => {
+    const f = await setup(t, { allow: ["plan_file"] });
+    assert.equal(f.ctx.tools.get("exit_plan_mode", f.agent), undefined);
+    const created = await f.call("plan_file", {
+      action: "create",
+      title: "restricted",
+      content: "# Restricted",
+    });
+    assert.equal(created.isError, false, JSON.stringify(created));
+    let opened = false;
+    f.answer(async () => {
+      opened = true;
+      throw new Error("Unexpected review.");
+    });
+    const result = await f.call("plan_file", { action: "submit", version: created.value.version });
+    assert.equal(result.isError, true);
+    assert.match(result.error.message, /unknown tool "exit_plan_mode"/);
+    assert.equal(opened, false);
+    assert.deepEqual(f.plan.get(f.agent), { active: true });
+  });
+}
 
 test("submit stays bound to the saved version while native dispatch is being admitted", async (t) => {
   const f = await setup(t);

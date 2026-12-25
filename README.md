@@ -2,15 +2,27 @@
 
 [中文说明](README.zh-CN.md)
 
-DSH Plan Files keeps DeepSeek Harness (DSH) plans in independent Markdown files while using DSH's native Plan Review for feedback and approval.
+DSH Plan Files saves a separate Markdown plan for each DeepSeek Harness (DSH) session. When you give feedback in DSH's native Plan Review, the Agent updates the same file and submits it for review again.
 
-The plugin supports DSH `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5`, `0.3.0-rc.1`, and `0.3.0-rc.2`. It requires Node.js 22 or later.
+This checkout supports DSH `0.2.2-rc.3` through `0.2.2-rc.5` and `0.3.0-rc.1` through `0.3.0-rc.4`. If you install from npm, check the plugin version in the [compatibility table](#compatibility).
 
 ## Installation
 
+The plugin requires Node.js 22 or later. For the DSH 0.3 releases listed above, use Node.js 24.x starting at 24.22.3, or Node.js 26.13.1 or later.
+
+The commands below use DSH's built-in `tui` profile. If you normally start DSH with `dsh --profile dsh-tui`, replace `--profile tui` with `--profile dsh-tui` in each command.
+
+### npm package
+
+```bash
+dsh plugin --profile tui add dsh-plan-files
+```
+
+In DSH Desktop, open **Plugins**, choose **Add plugin**, and install `dsh-plan-files` from the npm registry. Enable the bundle and its **Plan Files** component.
+
 ### Local source
 
-Clone this repository and install its root directory into the DSH profile you use. This example uses the native `tui` profile.
+To use the code in this checkout, clone the repository and install the plugin from its root directory.
 
 ```bash
 git clone https://github.com/paigeman/dsh-plan-files.git
@@ -19,94 +31,75 @@ dsh plugin --profile tui add "link:$PWD"
 dsh --profile tui --dump-config
 ```
 
-Check for component ID `plan-files` and package name `dsh-plan-files` in the configuration. Keep the source directory after installing a local link.
+Look for the component ID `plan-files` and package name `dsh-plan-files` in the output. Keep the source directory in place because DSH loads the plugin from it.
 
-In DSH Desktop, open **Plugins**, choose **Add plugin**, select a local directory, and enter the repository's absolute path. Enable the bundle and its **Plan Files** component.
-
-### npm package
-
-Install the published package into your profile.
-
-```bash
-dsh plugin --profile tui add dsh-plan-files
-```
-
-In Desktop's plugin manager, choose the npm registry source and enter `dsh-plan-files`.
+To add the local plugin in Desktop, choose the local directory option and enter the absolute path to the repository root. Enable the bundle and its **Plan Files** component.
 
 ## Workflow
 
-```text
-/plan
-  → Create and save a Markdown plan
-  → Open native Plan Review
-  → Receive natural-language feedback
-  → Apply localized edits to the same file
-  → Open native Plan Review again
-  → Approve, exit Plan Mode, and keep the file
-```
+Enter Plan Mode with `/plan` and tell the Agent what you want to do. The Agent saves the plan and opens DSH's native Plan Review.
 
-Give feedback in ordinary language. The Agent locates the relevant passages and applies exact replacements or localized patches to the same file. Text outside a patch is preserved verbatim. Ambiguous feedback or a significantly broader change calls for clarification.
+To revise the plan, choose **Keep planning** or type feedback directly into the review card. For example, try “Add integration tests to the Verification section. Leave everything else unchanged.” The Agent preserves the text and formatting outside the edit. If your request is ambiguous or would significantly expand the scope, the Agent asks for clarification.
 
-The plugin retains the native `/plan`, `exit_plan_mode`, **Approve**, **Keep planning**, and feedback flow.
+When the plan is ready, choose **Approve**. DSH exits Plan Mode and keeps the file on disk.
 
 ## Plan files
 
-Plans live in `~/.dsh/plans/`, with names following this pattern. A configured `DSH_HOME` changes the base directory.
+Look for plans in `~/.dsh/plans/` by default, or in `$DSH_HOME/plans/` if you set `DSH_HOME`. Each filename includes the date, a task summary, and a short ID.
 
 ```text
 ~/.dsh/plans/YYYY-MM-DD-task-summary-short-id.md
 ```
 
-The `plan_file` tool creates the initial file and provides `read` and `edit` actions for revisions. An edit supplies the version from the last read and literal `old_text`/`new_text` replacements. The Agent handles these arguments while you give ordinary feedback.
-
-Each session has one plan file. Feedback, session resume, and leaving and re-entering Plan Mode all reuse that file. A fork copies the latest plan content recorded in its inherited history into an independent file for the new session. Small association records live under the plans directory's `.state/` subdirectory. File creation records its identity before publishing the Markdown so an interrupted first write can retry the same path.
+When you resume a session or re-enter Plan Mode, the Agent uses the same file. A forked session gets its own copy of the latest plan it inherits. Changes in the new session leave the original file untouched.
 
 ## Editing and approval checks
 
-Exact edits preserve text outside their matches, including line endings, a UTF-8 BOM, and the presence or absence of a final newline. Ambiguous matches, overlapping edits, stale versions, and whole-file replacements are rejected. Native filesystem writes to the managed directory are directed to `plan_file`, including nested tool dispatches.
+If the same passage appears more than once, mention the section you want to change. The plugin accepts only edits that identify a unique passage. It rejects overlapping edits, edits based on an outdated version, and attempts to replace the entire plan.
 
-To open native Plan Review, the Agent calls `plan_file` with `{"action":"submit","version":"<saved version>"}`. The plugin reads that version from disk and passes the complete Markdown to the native reviewer, including when the tool output was clipped. If the version is unavailable, `{"action":"submit"}` selects the current saved version. The plugin checks the file again before the card opens and when the user approves. Existing `exit_plan_mode` calls that supply the exact saved Markdown still work. Reads, searches, temporary-directory operations, and other tools retain DSH's existing permissions.
+Even if the tool output shows only part of a long plan, the plugin submits the full file for review. It checks the file before the review card opens and again when you approve. If it detects a change, the Agent must resubmit the plan.
 
-Shell and other independent processes run under their existing DSH permissions. A process with write access to the plans directory can bypass file-tool restrictions. Version checks detect observed external changes. DSH's filesystem backend still has a check-to-publication race with non-cooperating external writers.
+Other programs with write access can still modify the file. Avoid editing it in another program while the Agent is making changes or while you review the plan.
 
 ## Compatibility
 
-| Plugin version        | Supported DSH versions                                     |
-| --------------------- | ---------------------------------------------------------- |
-| 0.1.0                 | 0.2.2-rc.3                                                 |
-| 0.1.1                 | 0.2.2-rc.3                                                 |
-| 0.1.2                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                         |
-| 0.1.3                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                         |
-| 0.1.4                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1             |
-| 0.1.5 (this checkout) | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2 |
+| Plugin version        | Supported DSH versions                                                             |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| 0.1.0                 | 0.2.2-rc.3                                                                         |
+| 0.1.1                 | 0.2.2-rc.3                                                                         |
+| 0.1.2                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                                                 |
+| 0.1.3                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                                                 |
+| 0.1.4                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1                                     |
+| 0.1.5                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                         |
+| 0.1.6 (this checkout) | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4 |
 
-The supported DSH versions match `engines.dsh` and the pinned test workspaces. GitHub Actions runs native compatibility tests and packed-plugin checks for each version on Linux, macOS, and Windows. Linux sandbox behavior remains unverified.
+Linux sandbox behavior remains unverified.
 
-Real-model acceptance on macOS covers the following combinations.
+The following frontend and DSH versions passed tests with a real model on macOS.
 
-| Frontend       | DSH                                            | Tested workflow                      |
-| -------------- | ---------------------------------------------- | ------------------------------------ |
-| DSH Desktop    | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2 | Standard and PTC presets             |
-| dsh-TUI 0.20.1 | 0.2.2-rc.3                                     | `/plan` and Shift+Tab read-only mode |
-| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                         | `/plan` and Shift+Tab read-only mode |
-| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1             | `/plan` and Shift+Tab read-only mode |
-| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2 | `/plan` and Shift+Tab read-only mode |
+| Frontend       | DSH                                                                    | Tested workflow                      |
+| -------------- | ---------------------------------------------------------------------- | ------------------------------------ |
+| DSH Desktop    | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.4             | Standard and PTC presets             |
+| dsh-TUI 0.20.1 | 0.2.2-rc.3                                                             | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                                                 | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1                                     | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                         | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.21.4 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4 | `/plan` and Shift+Tab read-only mode |
 
 ### Plan path in the review card
 
-The review card shows the saved Markdown path for plans managed by this plugin. Click the path in Desktop to copy it. In dsh-TUI the path appears below the approval question.
+In dsh-TUI, the plan file path appears below the approval question. In Desktop versions that show the path, click it to copy it. You can still approve a plan if the card does not show the path.
 
-| Frontend       | DSH versions verified for path display         |
-| -------------- | ---------------------------------------------- |
-| DSH Desktop    | 0.2.2-rc.5 (bundled)                           |
-| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                         |
-| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1             |
-| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2 |
-
-The table records frontend verification for path display. The plugin version table above covers file saving, editing, and approval. Desktop uses the frontend's review actions slot, which is optional for the native approval flow.
+| Frontend       | DSH versions verified for path display                                 |
+| -------------- | ---------------------------------------------------------------------- |
+| DSH Desktop    | 0.2.2-rc.5 (bundled)                                                   |
+| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                                                 |
+| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1                                     |
+| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                         |
+| dsh-TUI 0.21.4 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4 |
 
 ## Contributing
 
-Development setup, formatting rules, lint commands, and CI checks are documented in [CONTRIBUTING.md](CONTRIBUTING.md).
+See the [contributing guide](CONTRIBUTING.md) to get started.
 
 MIT licensed.
