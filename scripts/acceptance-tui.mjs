@@ -359,9 +359,11 @@ registerHooks({
       assert.equal(saved.path, sessionPlanPath, "Plan Mode re-entry allocated a different file.");
       assert(renderedIncludes(terminal.slice(start), `Plan file: ${saved.path}`));
       assert.equal(readFileSync(saved.path, "utf8"), initial);
+      // Re-entry can redraw the previous feedback before the new input is ready.
+      const feedbackStart = terminal.length;
       paste(feedback);
       await waitFor(
-        () => renderedIncludes(terminal.slice(start), "Please update Verification"),
+        () => renderedIncludes(terminal.slice(feedbackStart), "Please update Verification"),
         "visible feedback input",
       );
       const secondStart = terminal.length;
