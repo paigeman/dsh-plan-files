@@ -12,8 +12,9 @@ const unverifiedVersions = [
   "0.2.2",
   "0.2.3-rc.1",
   "0.3.0-alpha.1",
-  "0.3.0-rc.5",
+  "0.3.0-rc.6",
   "0.3.0",
+  "0.4.0-alpha.1",
 ];
 
 test("DSH engines and README tables match the tested matrix and exclude unverified releases", () => {
