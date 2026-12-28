@@ -536,6 +536,60 @@ test("submit honors native exit tool guards and availability", async (t) => {
   assert.deepEqual(f.plan.get(f.agent), { active: true });
 });
 
+if (gte(runtime.version, "0.4.0-rc.1")) {
+  test("a native session fork copies the saved plan at the selected boundary", async (t) => {
+    const { ctx, agent: parent } = await setup(t);
+    const { ArraySessionData, buildForkCreation } = await runtime.load("dsh-session-data");
+    const { Session } = await runtime.load("dsh-session-store");
+    const run = async (agent, args) => {
+      const batch = await ctx.tools.execute({
+        calls: [{ type: "tool-call", id: randomUUID(), name: "plan_file", arguments: args }],
+        agent,
+        signal: new AbortController().signal,
+        toolStep: ToolStep.capture(ctx.tools, agent),
+        log: { turn: 0, step: agent.session.seq },
+      });
+      const { result } = batch.results[0];
+      assert.equal(result.isError, false, JSON.stringify(result));
+      return result.value;
+    };
+    const first = await run(parent, {
+      action: "create",
+      title: "fork",
+      content: "# Plan\nOriginal",
+    });
+    const at = parent.session.seq - 1;
+    const edit = (version, text) => ({
+      action: "edit",
+      version,
+      edits: [{ old_text: "Original", new_text: text }],
+    });
+    const latest = await run(parent, edit(first.version, "Parent"));
+    assert.equal(latest.path, first.path);
+    assert.equal(latest.content, "# Plan\nParent");
+
+    // DSH 0.4 builds seeded sessions from SessionData, outside agents.create().
+    const id = `session-${randomUUID()}`;
+    const { header, options } = buildForkCreation(parent.session.data, id, { at });
+    const log = sessions.checkSessionLog(
+      id,
+      header,
+      options.seed,
+      options.inheritedEventCount,
+      "snapshot",
+    );
+    const data = new ArraySessionData(log, parent.session.data.service);
+    const child = { ...parent, id, session: Session.fromData(data, { mode: "create" }) };
+    const copy = await run(child, { action: "read" });
+    assert.notEqual(copy.path, first.path);
+    assert.equal(copy.content, first.content);
+    const revised = await run(child, edit(copy.version, "Child"));
+    assert.equal(revised.path, copy.path);
+    assert.equal(readFileSync(copy.path, "utf8"), "# Plan\nChild");
+    assert.equal(readFileSync(first.path, "utf8"), latest.content);
+  });
+}
+
 if (gte(runtime.version, "0.3.0-rc.3")) {
   test("submit respects a native allowlist that omits exit_plan_mode", async (t) => {
     const f = await setup(t, { allow: ["plan_file"] });

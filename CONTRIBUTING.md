@@ -61,9 +61,11 @@ Use synthetic plans in regression tests. Changes to editing and approval should 
 
 ## Maintain DSH compatibility
 
-The current runtime matrix covers DSH `0.2.2-rc.3` through `0.2.2-rc.5` and `0.3.0-rc.1` through `0.3.0-rc.5`. Compatibility tests compare the private workspaces, `engines.dsh`, the `@deepseek-ai/dsh-tools` peer range, and both README support tables. They also run DSH's own compatibility checker.
+The current runtime matrix covers DSH `0.2.2-rc.3` through `0.2.2-rc.5`, `0.3.0-rc.1` through `0.3.0-rc.5`, and `0.4.0-rc.1`. Compatibility tests compare the private workspaces, `engines.dsh`, the `@deepseek-ai/dsh-tools` peer range, and both README support tables. They also run DSH's own compatibility checker.
 
-DSH 0.2 uses the native tool executor. For DSH 0.3, the tests build sessions with the separate session store and exercise both native and PTC registries. The PTC root exposes `run_code` directly and makes `exit_plan_mode` available as a program binding. Recheck the internal `selectBaseRoot` lookup on each DSH upgrade. A submission must fail if the current review tool differs from the one declared for the model step. Starting with `0.3.0-rc.3`, the native registry also supports an `allow` list. A preset that allows `plan_file` but omits `exit_plan_mode` must block submission.
+DSH 0.2 uses the native tool executor. From DSH 0.3 onward, the tests build sessions with the separate session store and exercise both native and PTC registries. The PTC root exposes `run_code` directly and makes `exit_plan_mode` available as a program binding. Recheck the internal `selectBaseRoot` lookup on each DSH upgrade. A submission must fail if the current review tool differs from the one declared for the model step. Starting with `0.3.0-rc.3`, the native registry also supports an `allow` list. A preset that allows `plan_file` but omits `exit_plan_mode` must block submission.
+
+In DSH 0.4, `agents.create` starts an empty session. The native fork test uses `buildForkCreation` and `Session.fromData` to replay the parent's tool results up to the selected event. The child must copy the plan at that point and leave later edits to the parent's file intact.
 
 To add a supported DSH version, follow these steps.
 
@@ -88,7 +90,7 @@ Acceptance uses Desktop's configured real model and normal model quota. It check
 
 Cleanup stops the test Agents, removes their saved conversations and temporary Git repository, restores the stable component states, and turns off the development bundle, component, and controller.
 
-The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.4`, and `0.3.0-rc.5`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
+The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
 
 For controller diagnostics, use the following commands after preparing a matching candidate with `npm run test:desktop`.
 
@@ -119,18 +121,20 @@ The child process uses a fresh `HOME` under `.agent-tmp/tui-*` for TUI preferenc
 
 The runner checks the actual CLI version against the plugin's test matrix and the frontend's DSH peer range. Set `DSH_TUI_PACKAGE` to the frontend's `package.json` and `DSH_CLI` to the engine command when using other installation paths. For a configuration-only check, run `npm run test:tui:config`.
 
-For installations that launch with `DSH_TUI_UPDATE_ENGINE=0 dsh --profile dsh-tui`, mise manages the DSH core and the profile contains `@deepseek-harness-tui/dsh-tui`. Supply both target versions to upgrade and run acceptance.
+If mise manages your DSH core and you launch with `DSH_TUI_UPDATE_ENGINE=0 dsh --profile dsh-tui`, keep `@deepseek-harness-tui/dsh-tui` in that profile. The upgrade runner takes both target versions and runs acceptance with the selected CLI.
+
+Before starting DSH 0.4 for the first time, stop all processes sharing the same DSH home and back up `storages/workspace.json` and `storages/schedule.json` if present. [DSH 0.4 migrates these files to v3](https://github.com/ccch1mneyyy/dsh-TUI/releases/tag/v0.22.0). DSH 0.3 cannot read them after migration. Upgrade all clients that share this storage together.
 
 ```bash
-npm run test:tui:upgrade -- 0.3.0-rc.5 0.21.4
+npm run test:tui:upgrade -- 0.4.0-rc.1 0.22.1
 ```
 
-One dsh-TUI release can cover several DSH candidates. Check the published package with each host's `evaluatePluginCompatibility` and compare its `dsh-app-boot` peer range with the tagged validation list. For example, [dsh-TUI 0.21.4](https://github.com/ccch1mneyyy/dsh-TUI/blob/v0.21.4/src/dsh-adapter/contract.ts) lists `0.3.0-rc.5` as primary and also covers `0.3.0-rc.3` and `0.3.0-rc.4`. The plugin's own support matrix is independent.
+One dsh-TUI release can cover several DSH candidates. Check the published package with each host's `evaluatePluginCompatibility` and compare its `dsh-app-boot` peer range with the tagged validation list. [dsh-TUI 0.22.1](https://github.com/ccch1mneyyy/dsh-TUI/blob/v0.22.1/src/dsh-adapter/contract.ts) lists `0.4.0-rc.1` as primary and also supports `0.3.0-rc.5`. The plugin's own support matrix is independent.
 
-When upgrading from DSH `0.3.0-rc.4` with TUI `0.21.4` already installed, the runner leaves the frontend in place. It installs `0.3.0-rc.5` through mise, selects the exact CLI with `mise which`, and checks both versions. If the frontend also needs an upgrade, the runner updates it through the existing CLI when the target frontend supports both cores. If only the installed frontend supports both cores, the runner installs the core first. If neither order works, select a compatible intermediate release. To test another installed core with the same frontend, set `DSH_CLI` for one run.
+When upgrading from DSH `0.3.0-rc.5` and TUI `0.21.4`, the runner updates the frontend first through the existing CLI. It then installs `0.4.0-rc.1` through mise, selects the exact CLI with `mise which`, and checks both versions. If only the installed frontend supports both cores, the runner installs the core first. If neither order works, select a compatible intermediate release. To test an older installed core with isolated storage, set `DSH_CLI` for one acceptance run.
 
 ```bash
-DSH_CLI="$(mise which dsh --tool=npm:@deepseek-ai/dsh@0.3.0-rc.3)" npm run test:tui
+DSH_CLI="$(mise which dsh --tool=npm:@deepseek-ai/dsh@0.3.0-rc.5)" npm run test:tui
 ```
 
 ## Check acceptance cleanup

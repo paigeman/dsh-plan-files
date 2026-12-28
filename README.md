@@ -4,11 +4,11 @@
 
 DSH Plan Files saves a separate Markdown plan for each DeepSeek Harness (DSH) session. When you give feedback in DSH's native Plan Review, the Agent updates the same file and submits it for review again.
 
-This checkout supports DSH `0.2.2-rc.3` through `0.2.2-rc.5` and `0.3.0-rc.1` through `0.3.0-rc.5`. If you install from npm, check the plugin version in the [compatibility table](#compatibility).
+This checkout supports DSH `0.2.2-rc.3` through `0.2.2-rc.5`, `0.3.0-rc.1` through `0.3.0-rc.5`, and `0.4.0-rc.1`. If you install from npm, check the plugin version in the [compatibility table](#compatibility).
 
 ## Installation
 
-The plugin requires Node.js 22 or later. For the DSH 0.3 releases listed above, use Node.js 24.x starting at 24.22.3, or Node.js 26.13.1 or later.
+The plugin requires Node.js 22 or later. For the DSH 0.3 and 0.4 releases listed above, use Node.js 24.x starting at 24.22.3, or Node.js 26.13.1 or later.
 
 The commands below use DSH's built-in `tui` profile. If you normally start DSH with `dsh --profile dsh-tui`, replace `--profile tui` with `--profile dsh-tui` in each command.
 
@@ -63,41 +63,44 @@ Other programs with write access can still modify the file. Avoid editing it in 
 
 ## Compatibility
 
-| Plugin version        | Supported DSH versions                                                                         |
-| --------------------- | ---------------------------------------------------------------------------------------------- |
-| 0.1.0                 | 0.2.2-rc.3                                                                                     |
-| 0.1.1                 | 0.2.2-rc.3                                                                                     |
-| 0.1.2                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                                                             |
-| 0.1.3                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                                                             |
-| 0.1.4                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1                                                 |
-| 0.1.5                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                                     |
-| 0.1.6                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4             |
-| 0.1.7 (this checkout) | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 |
+| Plugin version        | Supported DSH versions                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 0.1.0                 | 0.2.2-rc.3                                                                                                 |
+| 0.1.1                 | 0.2.2-rc.3                                                                                                 |
+| 0.1.2                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                                                                         |
+| 0.1.3                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5                                                                         |
+| 0.1.4                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1                                                             |
+| 0.1.5                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                                                 |
+| 0.1.6                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4                         |
+| 0.1.7                 | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5             |
+| 0.1.8 (this checkout) | 0.2.2-rc.3, 0.2.2-rc.4, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5, 0.4.0-rc.1 |
 
 Linux sandbox behavior remains unverified.
 
 The following frontend and DSH versions passed tests with a real model on macOS.
 
-| Frontend       | DSH                                                                                | Tested workflow                      |
-| -------------- | ---------------------------------------------------------------------------------- | ------------------------------------ |
-| DSH Desktop    | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.4, 0.3.0-rc.5             | Standard and PTC presets             |
-| dsh-TUI 0.20.1 | 0.2.2-rc.3                                                                         | `/plan` and Shift+Tab read-only mode |
-| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                                                             | `/plan` and Shift+Tab read-only mode |
-| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1                                                 | `/plan` and Shift+Tab read-only mode |
-| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                                     | `/plan` and Shift+Tab read-only mode |
-| dsh-TUI 0.21.4 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 | `/plan` and Shift+Tab read-only mode |
+| Frontend       | DSH                                                                                            | Tested workflow                      |
+| -------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------ |
+| DSH Desktop    | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.4, 0.3.0-rc.5, 0.4.0-rc.1             | Standard and PTC presets             |
+| dsh-TUI 0.20.1 | 0.2.2-rc.3                                                                                     | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                                                                         | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1                                                             | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                                                 | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.21.4 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5             | `/plan` and Shift+Tab read-only mode |
+| dsh-TUI 0.22.1 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5, 0.4.0-rc.1 | `/plan` and Shift+Tab read-only mode |
 
 ### Plan path in the review card
 
 In dsh-TUI, the plan file path appears below the approval question. In Desktop versions that show the path, click it to copy it. You can still approve a plan if the card does not show the path.
 
-| Frontend       | DSH versions verified for path display                                             |
-| -------------- | ---------------------------------------------------------------------------------- |
-| DSH Desktop    | 0.2.2-rc.5 (bundled)                                                               |
-| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                                                             |
-| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1                                                 |
-| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                                     |
-| dsh-TUI 0.21.4 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 |
+| Frontend       | DSH versions verified for path display                                                         |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| DSH Desktop    | 0.2.2-rc.5 (bundled)                                                                           |
+| dsh-TUI 0.20.2 | 0.2.2-rc.3, 0.2.2-rc.5                                                                         |
+| dsh-TUI 0.21.2 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1                                                             |
+| dsh-TUI 0.21.3 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2                                                 |
+| dsh-TUI 0.21.4 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5             |
+| dsh-TUI 0.22.1 | 0.2.2-rc.3, 0.2.2-rc.5, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5, 0.4.0-rc.1 |
 
 ## Contributing
 
