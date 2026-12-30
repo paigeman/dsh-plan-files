@@ -61,11 +61,13 @@ Use synthetic plans in regression tests. Changes to editing and approval should 
 
 ## Maintain DSH compatibility
 
-The current runtime matrix covers DSH `0.2.2-rc.3` through `0.2.2-rc.5`, `0.3.0-rc.1` through `0.3.0-rc.5`, and `0.4.0-rc.1`. Compatibility tests compare the private workspaces, `engines.dsh`, the `@deepseek-ai/dsh-tools` peer range, and both README support tables. They also run DSH's own compatibility checker.
+The current runtime matrix covers DSH `0.2.2-rc.3` through `0.2.2-rc.5`, `0.3.0-rc.1` through `0.3.0-rc.5`, and `0.4.0-rc.1` through `0.4.0-rc.2`. Compatibility tests compare the private workspaces, `engines.dsh`, the `@deepseek-ai/dsh-tools` peer range, and both README support tables. They also run DSH's own compatibility checker.
 
 DSH 0.2 uses the native tool executor. From DSH 0.3 onward, the tests build sessions with the separate session store and exercise both native and PTC registries. The PTC root exposes `run_code` directly and makes `exit_plan_mode` available as a program binding. Recheck the internal `selectBaseRoot` lookup on each DSH upgrade. A submission must fail if the current review tool differs from the one declared for the model step. Starting with `0.3.0-rc.3`, the native registry also supports an `allow` list. A preset that allows `plan_file` but omits `exit_plan_mode` must block submission.
 
 In DSH 0.4, `agents.create` starts an empty session. The native fork test uses `buildForkCreation` and `Session.fromData` to replay the parent's tool results up to the selected event. The child must copy the plan at that point and leave later edits to the parent's file intact.
+
+[DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) changed the default POSIX permissions for new text files to `0644` before applying the umask. PlanStore uses `writeBytes` when available to create plans and session records with mode `0600`. DSH 0.2 already uses `0600` for `writeText`. Version-checked replacements preserve the existing permissions.
 
 To add a supported DSH version, follow these steps.
 
@@ -90,7 +92,7 @@ Acceptance uses Desktop's configured real model and normal model quota. It check
 
 Cleanup stops the test Agents, removes their saved conversations and temporary Git repository, restores the stable component states, and turns off the development bundle, component, and controller.
 
-The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
+The Desktop adapter has passed on macOS with DSH `0.2.2-rc.3`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, `0.4.0-rc.1`, and `0.4.0-rc.2`. The runner checks the bundled CLI version and the development archive's identity before installation. Set `DSH_DESKTOP_CLI` to the bundled launcher if the installation is outside `/Applications/DeepSeek Harness.app`.
 
 For controller diagnostics, use the following commands after preparing a matching candidate with `npm run test:desktop`.
 
@@ -126,16 +128,18 @@ If mise manages your DSH core and you launch with `DSH_TUI_UPDATE_ENGINE=0 dsh -
 Before starting DSH 0.4 for the first time, stop all processes sharing the same DSH home and back up `storages/workspace.json` and `storages/schedule.json` if present. [DSH 0.4 migrates these files to v3](https://github.com/ccch1mneyyy/dsh-TUI/releases/tag/v0.22.0). DSH 0.3 cannot read them after migration. Upgrade all clients that share this storage together.
 
 ```bash
-npm run test:tui:upgrade -- 0.4.0-rc.1 0.22.1
+npm run test:tui:upgrade -- 0.4.0-rc.2 0.22.2
 ```
 
-One dsh-TUI release can cover several DSH candidates. Check the published package with each host's `evaluatePluginCompatibility` and compare its `dsh-app-boot` peer range with the tagged validation list. [dsh-TUI 0.22.1](https://github.com/ccch1mneyyy/dsh-TUI/blob/v0.22.1/src/dsh-adapter/contract.ts) lists `0.4.0-rc.1` as primary and also supports `0.3.0-rc.5`. The plugin's own support matrix is independent.
+One dsh-TUI release can cover several DSH candidates. Check the published package with each host's `evaluatePluginCompatibility` and compare its `dsh-app-boot` peer range with the tagged validation list. [dsh-TUI 0.22.2](https://github.com/ccch1mneyyy/dsh-TUI/blob/v0.22.2/src/dsh-adapter/contract.ts) lists `0.4.0-rc.2` as primary and also supports `0.4.0-rc.1`. The plugin's own support matrix is independent.
 
-When upgrading from DSH `0.3.0-rc.5` and TUI `0.21.4`, the runner updates the frontend first through the existing CLI. It then installs `0.4.0-rc.1` through mise, selects the exact CLI with `mise which`, and checks both versions. If only the installed frontend supports both cores, the runner installs the core first. If neither order works, select a compatible intermediate release. To test an older installed core with isolated storage, set `DSH_CLI` for one acceptance run.
+When upgrading from DSH `0.4.0-rc.1` and TUI `0.22.1`, the runner updates the frontend first through the existing CLI. It then installs `0.4.0-rc.2` through mise, selects the exact CLI with `mise which`, and checks both versions. If only the installed frontend supports both cores, the runner installs the core first. If neither order works, select a compatible intermediate release. To test an older installed core with isolated storage, set `DSH_CLI` for one acceptance run.
 
 ```bash
-DSH_CLI="$(mise which dsh --tool=npm:@deepseek-ai/dsh@0.3.0-rc.5)" npm run test:tui
+DSH_CLI="$(mise which dsh --tool=npm:@deepseek-ai/dsh@0.4.0-rc.1)" npm run test:tui
 ```
+
+If mise reports a trust downgrade from `0.0.0-stage.1` to `0.4.0-rc.2`, the frontend may already be on `0.22.2`. It can still run with the previous core. Follow the [mise trust policy guidance](https://mise.jdx.dev/dev-tools/backends/npm.html#trust-policy) to check the publisher, registry signatures, and release archives. Keep any exception specific to the package versions you verified. Once mise selects the new core, rerun the upgrade command to finish acceptance.
 
 ## Check acceptance cleanup
 

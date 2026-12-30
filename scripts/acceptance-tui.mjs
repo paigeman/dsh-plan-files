@@ -61,7 +61,11 @@ try:
 finally:
     selector.close()
     os.close(master)
-    if process.poll() is None:
+    # On macOS the PTY can close just before the process becomes waitable.
+    # Give a normal exit time to finish before signaling the process group.
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGTERM)
         try:
             process.wait(timeout=15)

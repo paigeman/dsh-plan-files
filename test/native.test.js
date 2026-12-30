@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   lstatSync,
   realpathSync,
   symlinkSync,
@@ -349,6 +350,31 @@ if (ToolStep) {
       assert.equal(opened, 1);
     });
   }
+}
+
+if (process.platform !== "win32") {
+  test("new plans and session records remain private on POSIX", async (t) => {
+    const f = await setup(t);
+    const created = await f.call("plan_file", {
+      action: "create",
+      title: "private",
+      content: "# Private\nOriginal",
+    });
+    assert.equal(created.isError, false, JSON.stringify(created));
+    const state = join(f.directory, "plans", ".state");
+    const records = readdirSync(state);
+    assert.equal(records.length, 1);
+    const paths = [created.value.path, join(state, records[0])];
+    const modes = () => paths.map((path) => lstatSync(path).mode & 0o777);
+    assert.deepEqual(modes(), [0o600, 0o600]);
+    const edited = await f.call("plan_file", {
+      action: "edit",
+      version: created.value.version,
+      edits: [{ old_text: "Original", new_text: "Revised" }],
+    });
+    assert.equal(edited.isError, false, JSON.stringify(edited));
+    assert.deepEqual(modes(), [0o600, 0o600]);
+  });
 }
 
 test("native schema, precise edits, feedback, and approval across Plan Mode re-entry", async (t) => {

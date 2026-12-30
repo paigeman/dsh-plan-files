@@ -183,6 +183,25 @@ test("external changes reject stale edits and cancellation leaves the file intac
   assert.equal(f.files.get(first.path).content, "# A\nExternal");
 });
 
+test("a failed private creation does not retry with text permissions", async () => {
+  const f = fixture();
+  const exec = f.exec(f.agent());
+  const denied = new Error("Byte write denied");
+  f.ctx.fs.writeBytes = async (target, bytes, expected, signal, policy) => {
+    assert.equal(target.targetKey, f.store.statePath(exec.agent.session));
+    assert.equal(JSON.parse(Buffer.from(bytes).toString()).sessionId, exec.agent.session.id);
+    assert.deepEqual(expected, { kind: "createIfAbsent" });
+    assert.equal(signal, exec.signal);
+    assert.deepEqual(policy, { mode: "workspace-write", workspaceRoot: f.directory });
+    throw denied;
+  };
+  await assert.rejects(
+    f.store.tool({ action: "create", title: "Private", content: "# Private" }, exec),
+    denied,
+  );
+  assert.equal(f.files.size, 0);
+});
+
 test("an interrupted first write retries the reserved identity", async () => {
   const f = fixture();
   const agent = f.agent();
